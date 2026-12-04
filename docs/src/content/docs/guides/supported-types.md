@@ -28,9 +28,10 @@ If you try to use a value that your transport does not support, osra's type syst
 | `Blob`, `File`, `FileList` | ✅ | ❌ | Send an `ArrayBuffer` on JSON |
 | `RegExp`, `DataView` | ✅ | ❌ | |
 | `SharedArrayBuffer` | ✅ | ❌ | Stays shared memory across both contexts |
-| `TransformStream` | ✅ | ❌ | Always moved, never proxied |
+| `TransformStream` | ✅ | ❌ | Requires a transfer list (`canTransfer` not `false`); always moved, never proxied |
 | Other clonables (`ImageData`, `DOMRect`, `CryptoKey`, `FormData`, …) | ✅ | ❌ | Handed to structured clone untouched |
-| Transferable host objects (`ImageBitmap`, `VideoFrame`, `AudioData`, `OffscreenCanvas`, `MediaStreamTrack`, …) | ✅ | ❌ | Copied by default, [`transfer()`](/guides/identity-and-transfer/) to move |
+| Transfer-only host objects (`OffscreenCanvas`, `MediaStreamTrack`, `RTCDataChannel`, `MIDIAccess`, …) | ✅ | ❌ | Requires a transfer list (`canTransfer` not `false`); always moved |
+| Clonable transferables (`ImageBitmap`, `VideoFrame`, `AudioData`) | ✅ | ❌ | Copied on `canTransfer: false` or without [`transfer()`](/guides/identity-and-transfer/); moved with [`transfer()`](/guides/identity-and-transfer/) when transferable |
 | `WeakMap`, `WeakSet`, other unclonables | ❌ | ❌ | |
 
 Anything not listed can be added with a [custom revivable](/guides/custom-revivables/).

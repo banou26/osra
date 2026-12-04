@@ -76,6 +76,25 @@ const exercise = async (api: TestAPI) => {
   expect(await api.echo([undefined, NaN, Infinity]), 'values JSON cannot hold').to.deep.equal([undefined, NaN, Infinity])
 }
 
+const exerciseCloneValues = async (api: TestAPI) => {
+  const regex = await api.echo(/osra-clone-(\d+)/gi as never) as unknown as RegExp
+  expect(regex).to.be.instanceOf(RegExp)
+  expect(regex.source).to.equal('osra-clone-(\\d+)')
+  expect(regex.flags).to.equal('gi')
+
+  const blob = await api.echo(new Blob(['hello-clone-port'], { type: 'text/plain' }) as never) as unknown as Blob
+  expect(blob).to.be.instanceOf(Blob)
+  expect(await blob.text()).to.equal('hello-clone-port')
+
+  let caught: unknown
+  try {
+    await api.echo(new TransformStream() as never)
+  } catch (error) {
+    caught = error
+  }
+  expect(caught).to.be.instanceOf(TypeError)
+}
+
 const rawBuffers = (received: unknown) => findWithKey(received, 'arrayBuffer')
 const base64Buffers = (received: unknown) => findWithKey(received, 'base64Buffer')
 
@@ -95,8 +114,12 @@ export const bareSidesSettleOnWhatThePortCarries = async () => {
   const { api, received, port } = await connectAndRecord('binary-bare', port => port)
   try {
     await exercise(api)
-    if (mode === 'clone') expectRawBuffers(received)
-    else expectBase64Buffers(received)
+    if (mode === 'clone') {
+      await exerciseCloneValues(api)
+      expectRawBuffers(received)
+    } else {
+      expectBase64Buffers(received)
+    }
   } finally {
     port.disconnect()
   }
@@ -130,6 +153,7 @@ export const anExplicitBinarySideWorksOnAStructuredClonePort = async () => {
     const { api, received, port } = await connectAndRecord(prefix, port => ({ isJson: false, emit: port, receive: port }))
     try {
       await exercise(api)
+      await exerciseCloneValues(api)
       expectRawBuffers(received)
     } finally {
       port.disconnect()

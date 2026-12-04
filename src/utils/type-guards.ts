@@ -222,15 +222,38 @@ export const isNonTransferablePlatformTransport = (value: unknown): value is Non
      isWebSocket(value)
   || isWebExtensionTransport(value)
 
+type IsJsonPlatform<T> =
+  0 extends 1 & T ? false
+  : [T] extends [EmitJsonPlatformTransport | ReceiveJsonPlatformTransport] ? true
+  : false
+
+type IsJsonOnlyReceive<T> =
+  T extends { receive: infer TReceive }
+    ? IsJsonPlatform<TReceive> extends true ? true : false
+    : false
+
 /** Whether a transport serializes with JSON. This is about the WIRE FORMAT only (base64 buffers,
  *  boxed `undefined`/`NaN`, no Blob); whether it has a transfer list is `canTransferTransport`.
- *  A bare WebExtension transport answers `true` here even though a connection over it may negotiate
- *  structured clone at runtime, because JSON is what it falls back to. */
-export type IsJsonOnlyTransport<T extends Transport> = T extends JsonPlatformTransport ? true : false
-export const isJsonOnlyTransport = (value: unknown): value is Extract<Transport, JsonPlatformTransport> =>
-     (!!value && typeof value === 'object' && !isWindow(value) && 'isJson' in value && value.isJson === true)
-  || isEmitJsonOnlyTransport(value)
-  || isReceiveJsonOnlyTransport(value)
+ *  A bare WebExtension transport (or a custom wrapper around one with no `isJson` flag) answers
+ *  `true` here even though a connection over it may negotiate structured clone at runtime, because
+ *  JSON is what it falls back to. */
+export type IsJsonOnlyTransport<T extends Transport> =
+  T extends JsonPlatformTransport ? true
+  : T extends { isJson: false } ? false
+  : T extends { emit: infer TEmit }
+    ? IsJsonPlatform<TEmit> extends true ? true : IsJsonOnlyReceive<T>
+  : IsJsonOnlyReceive<T>
+
+export const isJsonOnlyTransport = (value: unknown): value is Extract<Transport, JsonPlatformTransport> => {
+  if (isEmitJsonOnlyTransport(value) || isReceiveJsonOnlyTransport(value)) return true
+  if (!isPlainObjectShape(value)) return false
+  if (value.isJson === true) return true
+  if (value.isJson === false) return false
+  return isEmitJsonOnlyTransport(value.emit)
+    || isReceiveJsonOnlyTransport(value.emit)
+    || isEmitJsonOnlyTransport(value.receive)
+    || isReceiveJsonOnlyTransport(value.receive)
+}
 
 // an `any` member would otherwise read as a non-transferable platform transport
 type IsNonTransferablePlatform<T> =

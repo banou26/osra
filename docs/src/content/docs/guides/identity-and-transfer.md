@@ -176,8 +176,8 @@ Here is what wrapping each kind of value does on a structured transport:
 
 Anything else passes through `transfer()` unchanged, so wrapping a plain object is harmless, and wrapping the same value twice does nothing extra.
 
-Keep in mind that a [custom transport](/guides/custom-transports-and-relays/#transferables) only moves values when its `emit` forwards the transferables list.\
-Otherwise everything falls back to a copy.
+Keep in mind that a [custom transport](/guides/custom-transports-and-relays/#transferables) only moves values when it supports transfer (`canTransfer` is not `false`) and its `emit` forwards the transferables list.\
+On channels with `canTransfer: false` (including WebExtension ports running in structured-clone mode), `transfer()` quietly degrades to a structured-clone copy (keeping buffers raw instead of base64) while `TransformStream`, `OffscreenCanvas`, `MediaStreamTrack`, `MIDIAccess`, and `RTCDataChannel` are rejected because structured clone cannot copy them without moving (`MessagePort`, `ReadableStream`, and `WritableStream` still work because osra proxies them).
 
 ### Typed arrays and DataView
 

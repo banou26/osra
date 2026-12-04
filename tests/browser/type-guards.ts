@@ -104,6 +104,18 @@ export const normalizeCrossOriginWindowEmitTransport = () => {
   const normalized = normalizeTransport({ receive: sameOriginWindow, emit: win } as any) as any
   expect(normalized.isJson).to.equal(false)
   expect(normalized.emit).to.equal(win)
+  expect(() => isJsonOnlyTransport({ receive: sameOriginWindow, emit: win })).to.not.throw()
+  expect(isJsonOnlyTransport({ receive: sameOriginWindow, emit: win })).to.equal(false)
+}
+
+export const wrappedJsonPlatformTransportsAreJsonOnly = () => {
+  const port = fakePort()
+  const ws = fakeWebSocket()
+  expect(isJsonOnlyTransport({ emit: port, receive: port })).to.equal(true)
+  expect(isJsonOnlyTransport({ emit: ws, receive: ws })).to.equal(true)
+  expect(isJsonOnlyTransport({ emit: sameOriginWindow, receive: port })).to.equal(true)
+  expect(isJsonOnlyTransport({ isJson: false, emit: port, receive: port })).to.equal(false)
+  expect(isJsonOnlyTransport({ isJson: false, emit: ws, receive: ws })).to.equal(false)
 }
 
 // isWebExtensionPort only probes name/disconnect/postMessage, so this is a port as far as osra can tell

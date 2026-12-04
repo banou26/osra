@@ -540,7 +540,7 @@ export const bareRuntimeNegotiatesLikeAPort = async () => {
     // a pair whose two ends are the same object: what is posted comes back to its own listeners
     const loop = makeMockWebExtPortPair(mode)
     const listeners = new Set<(message: unknown, sender: unknown) => void>()
-    loop.b.onMessage.addListener((message: unknown) => { for (const listener of [...listeners]) listener(message, {}) })
+    loop.b.onMessage.addListener((message: unknown) => { for (const listener of Array.from(listeners)) listener(message, {}) })
     const event = {
       addListener: (listener: (message: unknown, sender: unknown) => void) => { listeners.add(listener) },
       removeListener: (listener: (message: unknown, sender: unknown) => void) => { listeners.delete(listener) },

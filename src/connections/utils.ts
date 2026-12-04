@@ -41,6 +41,18 @@ export const normalizeTransport = (transport: Transport): Transport => {
   } as Transport
 }
 
+/** Per-connection upgrade onto structured clone with no transfer list, preserving `emit`/`receive`
+ *  without spreading a platform transport instance directly. */
+export const withBinaryNoTransfer = (transport: Transport): Transport => {
+  const { emit, receive } = transportFields(transport)
+  return {
+    isJson: false,
+    canTransfer: false,
+    ...(emit !== undefined ? { emit } : {}),
+    ...(receive !== undefined ? { receive } : {}),
+  } as Transport
+}
+
 /** How a connection over this transport settles between JSON and structured clone.
  *
  *  A WebExtension port or runtime serializes with structured clone on Firefox, and on Chrome 148+

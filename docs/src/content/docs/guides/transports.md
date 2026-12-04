@@ -16,8 +16,8 @@ The following table contains osra's natively supported transports, with their co
 | [`SharedWorker`](https://developer.mozilla.org/en-US/docs/Web/API/SharedWorker) | structured | |
 | [`ServiceWorker`](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorker) | structured | |
 | [`WebSocket`](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket) | JSON | |
-| WebExtension [`Port`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/Port) | JSON | |
-| WebExtension [`runtime.onMessage`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/onMessage) | JSON | Receive only, pair it with a `sendMessage` emit |
+| WebExtension [`Port`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/Port) | JSON (auto-negotiates structured clone) | Upgrades to raw binary structured clone when both peers support it (Firefox, and Chrome 148+ / Safari with `"message_serialization": "structured_clone"`), with no transfer list |
+| WebExtension [`runtime.onMessage`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/onMessage) | JSON (auto-negotiates structured clone) | Receive only, pair it with a `sendMessage` emit; pass `{ isJson: false, emit, receive }` if structured clone is guaranteed to enable `Blob`/`File` types |
 | Node.js `MessagePort`, `parentPort` | structured | See [Node.js](#nodejs) below |
 | `{ emit, receive }` | either | See [custom transports](/guides/custom-transports-and-relays/) |
 

@@ -15,6 +15,18 @@ import type { DefaultRevivableModule } from '../../src/revivables'
 
 // none of these run at runtime - TypeScript's errors are the test results
 
+const _exposeWrappedJsonChecks = () => {
+  const port = {} as WebExtPort
+  const ws = {} as WebSocket
+  // @ts-expect-error wrapped port without isJson is JSON at compile time, so File must be rejected
+  expose({ file: new File([], '') }, { transport: { emit: port, receive: port } })
+  // @ts-expect-error wrapped WebSocket without isJson is JSON at compile time, so File must be rejected
+  expose({ file: new File([], '') }, { transport: { emit: ws, receive: ws } })
+  expose({ file: new File([], '') }, { transport: { isJson: false, emit: port, receive: port } })
+  // @ts-expect-error wrapped port with isJson: false still cannot send a transfer-only TransformStream
+  expose({ pipe: new TransformStream() }, { transport: { isJson: false, emit: port, receive: port } })
+}
+
 type Expect<T extends true> = T
 type Equals<A, B> =
   (<T>() => T extends A ? 1 : 2) extends (<T>() => T extends B ? 1 : 2)
@@ -101,6 +113,7 @@ type _CapableJsonCtxPositives = [
 // port still has no transfer list.
 type MessageHandlers = { emit: (message: unknown) => void, receive: (listener: unknown) => void }
 type WrappedPort = { emit: WebExtPort, receive: WebExtPort }
+type WrappedWebSocket = { emit: WebSocket, receive: WebSocket }
 type BinaryPort = { isJson: false, emit: WebExtPort, receive: WebExtPort }
 type CloneOnly = { isJson: false, canTransfer: false } & MessageHandlers
 
@@ -110,9 +123,13 @@ type _IsJsonOnlyTransport = [
   Expect<Equals<IsJsonOnlyTransport<WebExtOnConnect>, true>>,
   Expect<Equals<IsJsonOnlyTransport<WebExtOnMessage>, true>>,
   Expect<Equals<IsJsonOnlyTransport<WebSocket>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<WrappedPort>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<WrappedWebSocket>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<{ emit: typeof window, receive: WebExtPort }>, true>>,
   Expect<Equals<IsJsonOnlyTransport<{ isJson: true } & MessageHandlers>, true>>,
   Expect<Equals<IsJsonOnlyTransport<{ isJson: true, emit: WebExtPort, receive: WebExtPort }>, true>>,
   Expect<Equals<IsJsonOnlyTransport<BinaryPort>, false>>,
+  Expect<Equals<IsJsonOnlyTransport<{ isJson: false, emit: WebSocket, receive: WebSocket }>, false>>,
   Expect<Equals<IsJsonOnlyTransport<CloneOnly>, false>>,
   Expect<Equals<IsJsonOnlyTransport<MessageHandlers>, false>>,
   Expect<Equals<IsJsonOnlyTransport<Window>, false>>,
@@ -147,6 +164,7 @@ type CloneOnlyCtx = RevivableContext & { transport: CloneOnly }
 type BinaryPortCtx = RevivableContext & { transport: BinaryPort }
 type BarePortCtx = RevivableContext & { transport: WebExtPort }
 type WrappedPortCtx = RevivableContext & { transport: WrappedPort }
+type WrappedWebSocketCtx = RevivableContext & { transport: WrappedWebSocket }
 
 // structured clone without a transfer list: everything that clones, and everything osra carries over
 // its own channel, but nothing that can only be moved
@@ -180,6 +198,10 @@ type _CapableWithoutTransferNegatives = [
 type _CapableBarePort = [
   Expect<Equals<File extends Capable<DefaultRevivableModule[], BarePortCtx> ? true : false, false>>,
   Expect<Equals<Blob extends Capable<DefaultRevivableModule[], BarePortCtx> ? true : false, false>>,
+  Expect<Equals<File extends Capable<DefaultRevivableModule[], WrappedPortCtx> ? true : false, false>>,
+  Expect<Equals<Blob extends Capable<DefaultRevivableModule[], WrappedPortCtx> ? true : false, false>>,
+  Expect<Equals<File extends Capable<DefaultRevivableModule[], WrappedWebSocketCtx> ? true : false, false>>,
+  Expect<Equals<Blob extends Capable<DefaultRevivableModule[], WrappedWebSocketCtx> ? true : false, false>>,
   Expect<Assignable<Uint8Array, Capable<DefaultRevivableModule[], BarePortCtx>>>,
   Expect<Assignable<ReadableStream, Capable<DefaultRevivableModule[], BarePortCtx>>>,
   Expect<Assignable<Uint8Array, Capable<DefaultRevivableModule[], WrappedPortCtx>>>,
@@ -187,6 +209,8 @@ type _CapableBarePort = [
 
 type _BoxedBuffer = [
   Expect<Equals<BoxedBuffer<BarePortCtx>, { base64Buffer: string }>>,
+  Expect<Equals<BoxedBuffer<WrappedPortCtx>, { base64Buffer: string }>>,
+  Expect<Equals<BoxedBuffer<WrappedWebSocketCtx>, { base64Buffer: string }>>,
   Expect<Equals<BoxedBuffer<JsonCtx>, { base64Buffer: string }>>,
   Expect<Assignable<{ arrayBuffer: ArrayBuffer }, BoxedBuffer<BinaryPortCtx>>>,
   Expect<Assignable<{ arrayBuffer: ArrayBuffer }, BoxedBuffer<CloneOnlyCtx>>>,

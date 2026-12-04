@@ -11,6 +11,7 @@ import { recursiveRevive } from '../revivables/index.js'
 import { boxMessage } from '../revivables/walk.js'
 import { isEmitTransport, isReceiveTransport } from '../utils/type-guards.js'
 import { runTeardown } from '../utils/teardown.js'
+import { withBinaryNoTransfer } from './utils.js'
 
 export const type = 'bidirectional' as const
 
@@ -167,7 +168,7 @@ export const init = <TModules extends readonly RevivableModule[]>(
       sendAnnounce(message.uuid, replyWithProbe)
       // For THIS connection only, and decided before it starts so that its `init` already uses it: one server can hold a structured-clone peer and a JSON peer at once
       const transport = ctx.canAutoProbeBinary && peerSupportsBinary
-        ? { ...ctx.transport, isJson: false, canTransfer: false } as Transport
+        ? withBinaryNoTransfer(ctx.transport)
         : ctx.transport
       const eventTarget = ctx.createConnectionEventTarget()
       const connectionContextValues = { ...peer(), abort: () => ctx.abortConnection(message.uuid) }

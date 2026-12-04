@@ -9,6 +9,7 @@ import { defaultRevivableModules, onBoxWalkSettled, recursiveBox, recursiveReviv
 import { boxMessage } from '../../src/revivables/walk'
 import { OSRA_BOX } from '../../src/types'
 import { EventChannel, type EventPort } from '../../src/utils/event-channel'
+import { canTransferTransport } from '../../src/utils/type-guards'
 
 const makeTimeout = <T>(promise: Promise<T>, label: string, ms = 2_000): Promise<T> =>
   Promise.race([
@@ -950,7 +951,7 @@ export const abortSignalDeferredBoxShapedReasonNoDoubleRevive = async (transport
   quotedCtrl.abort(quotedReason)
   expect(await makeTimeout(quotedDone, 'quoted abort reason')).to.deep.equal(quotedReason)
 
-  if ('isJson' in transport && transport.isJson === true) {
+  if (!canTransferTransport(transport)) {
     const revivableCtrl = new AbortController()
     const revivableDone = new Promise<unknown>(resolve => { resolveReason = resolve })
     await makeTimeout(remote.watch(revivableCtrl.signal), 'watch revivable signal')

@@ -57,7 +57,8 @@ for await (const n of await streamData()) {
 
 - **Efficient transport modes**:
   - Structured-clone (default for `Window`, `Worker`, [etc...](#transport-modes)) is the fastest transport mode, being able to clone and transfer values to other contexts efficiently.
-  - JSON (default for `WebSocket`, WebExtensions, [etc...](#transport-modes)) is slower but supports more transport targets (e.g WebSocket, WebExtensions, etc...).
+  - Clone-only structured-clone (automatically negotiated on WebExtension ports/runtimes when supported, or configured with `isJson: false, canTransfer: false` for channels without a transfer list such as `BroadcastChannel`).
+  - JSON (default for `WebSocket`, and fallback for WebExtensions when structured clone is unavailable, [etc...](#transport-modes)) supports text-only targets.
 
 - **Wide type support**: Support all of the native platform types like `Function`, `Promise`, `ReadableStream`, `Response`, `Map`, `Uint8Array`, and [many more](#supported-types)...
 
@@ -88,16 +89,17 @@ expose({ foo: new File([], '') }, { transport: new WebSocket('') })
 [SharedWorker](https://developer.mozilla.org/en-US/docs/Web/API/SharedWorker),
 [ServiceWorker](https://developer.mozilla.org/en-US/docs/Web/API/ServiceWorker),
 [MessagePort](https://developer.mozilla.org/en-US/docs/Web/API/MessagePort),
-custom transports)
+custom transports; set `canTransfer: false` on custom structured-clone channels without a transfer list)
+- **WebExtension messaging** (
+[WebExtension runtime](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions) `connect()` and `onMessage`,
+[WebExtension port](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/Port)): defaults to JSON for compatibility and auto-negotiates structured clone without a transfer list on Firefox and on Chrome 148+ / Safari with `"message_serialization": "structured_clone"` in `manifest.json` (pass `{ isJson: false, emit: port, receive: port }` to unlock structured-clone-only types like `Blob` and `File` at compile time)
 - **JSON** (
 [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket),
-[WebExtension runtime](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions) `connect()` and `onMessage`,
-[WebExtension port](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/Port),
 custom transports with `isJson: true`)
 
 ## Supported types
 
-Transports are either **structured-clone** (Worker, Window, MessagePort, SharedWorker) or **JSON** (WebSocket, web extension messaging, custom transports with `isJson: true`).
+Transports use **structured-clone** (with transfer lists on Worker/Window/MessagePort/SharedWorker, or without transfer lists when `canTransfer: false` / structured-clone WebExtension messaging) or **JSON** (WebSocket, JSON WebExtension messaging, custom transports with `isJson: true`). Transfer-only host objects (`TransformStream`, `OffscreenCanvas`, `MediaStreamTrack`, `RTCDataChannel`) require a transfer list; structured-clonable types (`Blob`, `File`, `RegExp`, `ImageBitmap`, `VideoFrame`, `AudioData`) work on any structured-clone transport including `canTransfer: false`.
 
 | Type | Clone | JSON | Notes |
 |---|---|---|---|

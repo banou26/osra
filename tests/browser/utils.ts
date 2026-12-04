@@ -156,7 +156,7 @@ const makeMockPortEnd = (name: string, mode: MockPortMode, wire: unknown[]) => {
     onMessage: onMessage.event,
     onDisconnect: onDisconnect.event,
   }
-  const receive = makeTaskQueue(message => { for (const listener of [...onMessage.listeners]) listener(message, port) })
+  const receive = makeTaskQueue(message => { for (const listener of Array.from(onMessage.listeners)) listener(message, port) })
   return { port, sent, peers, receive }
 }
 

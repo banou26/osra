@@ -6,6 +6,7 @@
   "background": {
     "service_worker": "background.js"
   },
+  "message_serialization": "structured_clone",
   "host_permissions": ["<all_urls>"],
   "content_scripts": [
     {

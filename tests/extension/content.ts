@@ -6,6 +6,7 @@ import { setApi, setBgInitiatedApi } from './content-tests'
 import * as runtimeContentTests from './runtime-content-tests'
 import { setApi as setRuntimeApi } from './runtime-content-tests'
 import * as portDisconnectTests from './port-disconnect-tests'
+import * as binaryPortTests from './binary-port-tests'
 
 const resolvers = {
   getContentInfo: async () => ({ location: window.location.href, timestamp: Date.now() }),
@@ -51,7 +52,7 @@ const main = async () => {
   }))
 
   // last, so its presence means the apis behind it are ready - the spec polls on exactly this
-  globalThis.tests = { Content: contentTests, RuntimeContent: runtimeContentTests, PortDisconnect: portDisconnectTests }
+  globalThis.tests = { Content: contentTests, RuntimeContent: runtimeContentTests, PortDisconnect: portDisconnectTests, BinaryPort: binaryPortTests }
 }
 
 main()

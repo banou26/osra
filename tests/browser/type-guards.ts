@@ -1,6 +1,9 @@
 import { expect } from 'chai'
 
 import {
+  canTransferTransport,
+  isNonTransferablePlatformTransport,
+  isWebExtensionTransport,
   isJsonOnlyTransport,
   isEmitJsonOnlyTransport,
   isReceiveJsonOnlyTransport,
@@ -101,6 +104,91 @@ export const normalizeCrossOriginWindowEmitTransport = () => {
   const normalized = normalizeTransport({ receive: sameOriginWindow, emit: win } as any) as any
   expect(normalized.isJson).to.equal(false)
   expect(normalized.emit).to.equal(win)
+}
+
+// isWebExtensionPort only probes name/disconnect/postMessage, so this is a port as far as osra can tell
+const fakePort = () => ({
+  name: 'fake',
+  disconnect: () => {},
+  postMessage: () => {},
+  onMessage: { addListener: () => {}, removeListener: () => {}, hasListener: () => false },
+  onDisconnect: { addListener: () => {}, removeListener: () => {}, hasListener: () => false },
+})
+
+// an instance without a connection: instanceof is all isWebSocket asks
+const fakeWebSocket = () => Object.create(WebSocket.prototype) as WebSocket
+
+const handlers = () => ({ emit: () => {}, receive: () => {} })
+
+export const webExtensionShapesAreWebExtensionTransports = () => {
+  const port = fakePort()
+  expect(isWebExtensionTransport(port)).to.equal(true)
+  expect(isWebExtensionTransport(port.onMessage), 'an onMessage event').to.equal(true)
+  expect(isNonTransferablePlatformTransport(port)).to.equal(true)
+  expect(isNonTransferablePlatformTransport(fakeWebSocket())).to.equal(true)
+  // a WebSocket cannot transfer, and is never probed for structured clone: it is not a WebExtension transport
+  expect(isWebExtensionTransport(fakeWebSocket())).to.equal(false)
+  for (const other of [sameOriginWindow, new MessageChannel().port1, handlers(), { emit: port, receive: port }, null, undefined, 'port']) {
+    expect(isWebExtensionTransport(other)).to.equal(false)
+    expect(isNonTransferablePlatformTransport(other)).to.equal(false)
+  }
+}
+
+export const transportsWithATransferListCanTransfer = () => {
+  expect(canTransferTransport(sameOriginWindow)).to.equal(true)
+  expect(canTransferTransport(new MessageChannel().port1)).to.equal(true)
+  expect(canTransferTransport(handlers())).to.equal(true)
+  expect(canTransferTransport({ isJson: false, ...handlers() })).to.equal(true)
+  expect(canTransferTransport({ isJson: false, canTransfer: true, ...handlers() })).to.equal(true)
+  expect(canTransferTransport({ emit: sameOriginWindow, receive: sameOriginWindow })).to.equal(true)
+}
+
+export const transportsWithoutATransferListCannotTransfer = () => {
+  const port = fakePort()
+  expect(canTransferTransport(port), 'a bare port').to.equal(false)
+  expect(canTransferTransport(port.onMessage), 'an onMessage event').to.equal(false)
+  expect(canTransferTransport(fakeWebSocket()), 'a WebSocket').to.equal(false)
+  expect(canTransferTransport({ isJson: true, ...handlers() }), 'JSON').to.equal(false)
+  expect(canTransferTransport({ isJson: true, canTransfer: true, ...handlers() }), 'JSON, whatever canTransfer says').to.equal(false)
+  expect(canTransferTransport({ canTransfer: false, ...handlers() }), 'canTransfer: false').to.equal(false)
+  expect(canTransferTransport({ isJson: false, canTransfer: false, ...handlers() })).to.equal(false)
+  expect(canTransferTransport({ isJson: false, emit: port, receive: port }), 'a port told to use structured clone').to.equal(false)
+  expect(canTransferTransport({ isJson: false, canTransfer: true, emit: port, receive: port }), 'a port cannot be told to transfer').to.equal(false)
+  expect(canTransferTransport({ isJson: false, emit: () => {}, receive: port }), 'a port on the receive side only').to.equal(false)
+  expect(canTransferTransport({ isJson: false, emit: fakeWebSocket(), receive: () => {} }), 'a WebSocket on the emit side only').to.equal(false)
+}
+
+export const crossOriginWindowCanTransfer = () => {
+  const win = crossOriginWindowMock()
+  expect(() => canTransferTransport(win)).to.not.throw()
+  expect(canTransferTransport(win)).to.equal(true)
+  expect(() => canTransferTransport({ receive: sameOriginWindow, emit: win })).to.not.throw()
+  expect(canTransferTransport({ receive: sameOriginWindow, emit: win })).to.equal(true)
+  expect(() => isWebExtensionTransport(win)).to.not.throw()
+  expect(isNonTransferablePlatformTransport(win)).to.equal(false)
+}
+
+export const normalizeKeepsWhetherTheTransportCanTransfer = () => {
+  const port = fakePort()
+  const normalized = (transport: unknown) => {
+    const { isJson, canTransfer } = normalizeTransport(transport as never) as { isJson: boolean, canTransfer: boolean }
+    return { isJson, canTransfer }
+  }
+  expect(normalized(sameOriginWindow)).to.deep.equal({ isJson: false, canTransfer: true })
+  expect(normalized(handlers())).to.deep.equal({ isJson: false, canTransfer: true })
+  expect(normalized({ canTransfer: false, ...handlers() })).to.deep.equal({ isJson: false, canTransfer: false })
+  expect(normalized({ isJson: false, canTransfer: false, ...handlers() })).to.deep.equal({ isJson: false, canTransfer: false })
+  expect(normalized({ isJson: true, canTransfer: true, ...handlers() }), 'JSON never transfers').to.deep.equal({ isJson: true, canTransfer: false })
+  // a port starts on JSON, and says so until a connection over it finds out otherwise
+  expect(normalized(port)).to.deep.equal({ isJson: true, canTransfer: false })
+  expect(normalized({ emit: port, receive: port })).to.deep.equal({ isJson: true, canTransfer: false })
+  expect(normalized({ isJson: false, emit: port, receive: port })).to.deep.equal({ isJson: false, canTransfer: false })
+  expect(normalized({ isJson: false, canTransfer: true, emit: port, receive: port })).to.deep.equal({ isJson: false, canTransfer: false })
+  expect(normalized({ isJson: false, emit: fakeWebSocket(), receive: fakeWebSocket() })).to.deep.equal({ isJson: false, canTransfer: false })
+  expect(normalized({ receive: sameOriginWindow, emit: crossOriginWindowMock() })).to.deep.equal({ isJson: false, canTransfer: true })
+  // normalizing twice changes nothing: relay and expose both normalize what they are given
+  const once = normalizeTransport({ isJson: false, emit: port, receive: port } as never)
+  expect(normalized(once)).to.deep.equal({ isJson: false, canTransfer: false })
 }
 
 /** `objectsOnly` is a promise a module makes to the walker, which then skips it for every primitive

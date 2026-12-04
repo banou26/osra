@@ -2,7 +2,9 @@ import type { Transport } from '../../src'
 import type { Message } from '../../src/types'
 import type { MessageContext } from '../../src/utils/transport'
 
-export type NodeTransportName = 'Node' | 'NodeJSON'
+import { makeCloneOnlyLoopback } from '../browser/utils'
+
+export type NodeTransportName = 'Node' | 'NodeJSON' | 'NodeCloneOnly'
 
 export type NodeTransportEntry = {
   readonly name: NodeTransportName
@@ -68,5 +70,11 @@ export const nodeTransports: readonly NodeTransportEntry[] = [
     factory: jsonLoopback,
     memoryIterations: 2_500,
     memoryThreshold: 1_600_000,
+  },
+  {
+    name: 'NodeCloneOnly',
+    factory: makeCloneOnlyLoopback,
+    memoryIterations: 20_000,
+    memoryThreshold: 2_500_000,
   },
 ]

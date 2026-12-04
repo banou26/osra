@@ -44,7 +44,18 @@ type CustomReceive = ReceivePlatformTransport | ReceiveHandler
 type CustomEmit = EmitPlatformTransport | EmitHandler
 
 export type CustomTransport =
-  { isJson?: boolean }
+  {
+    /** `true` when the channel serializes with JSON, so binary crosses as base64 and non-JSON values
+     *  are boxed. Defaults to what the embedded platform transports imply (a WebSocket or a
+     *  WebExtension port is JSON), otherwise `false`: structured clone. */
+    isJson?: boolean
+    /** `false` when the channel has no transfer list (`postMessage(message, transfer)`), as on a
+     *  BroadcastChannel or a structured-clone WebExtension port. MessagePorts, functions and streams
+     *  are then multiplexed over the channel itself instead of being transferred, and `transfer()`
+     *  copies. Independent of `isJson`, except that a JSON channel never transfers. Defaults to
+     *  `true` unless `isJson` is true or an embedded platform transport cannot transfer. */
+    canTransfer?: boolean
+  }
   & (
     | { receive: CustomReceive, emit: CustomEmit }
     | { receive: CustomReceive }
@@ -70,6 +81,17 @@ export type JsonPlatformTransport =
   | { isJson: true }
   | EmitJsonPlatformTransport
   | ReceiveJsonPlatformTransport
+
+export type WebExtensionTransport =
+  | WebExtPort
+  | WebExtOnConnect
+  | WebExtOnMessage
+  | WebExtRuntime
+
+/** Platform transports whose send has no transfer list, whatever they serialize with. */
+export type NonTransferablePlatformTransport =
+  | WebSocket
+  | WebExtensionTransport
 
 // typed structurally because lib.webworker can't be loaded next to lib.dom (conflicting `self` declarations)
 export type WorkerSelf = {

@@ -14,8 +14,8 @@ import type { Connected, Contextual, Exposed } from './utils.js'
 import { OSRA_DEFAULT_KEY, OSRA_KEY } from '../types.js'
 import * as bidirectional from './bidirectional.js'
 import {
+  canTransferTransport,
   isEmitTransport,
-  isJsonOnlyTransport,
   isReceiveTransport,
 } from '../utils/type-guards.js'
 import { createTypedEventTarget } from '../utils/typed-event-target.js'
@@ -23,13 +23,16 @@ import { getTransferableObjects } from '../utils/transferable.js'
 import { registerOsraMessageListener, sendOsraMessage } from '../utils/transport.js'
 import { runTeardown } from '../utils/teardown.js'
 import { markPortsShipped } from '../revivables/message-port.js'
-import { asExposed, createConnectionQueue, isContextual, mergeRevivableModules, normalizeTransport, CONTEXT } from './utils.js'
+import {
+  asExposed, binaryNegotiation, createConnectionQueue, isContextual,
+  mergeRevivableModules, normalizeTransport, CONTEXT,
+} from './utils.js'
 
 // Explicit, not `export *`: this barrel is re-exported by the package root, and a star put protocol
 // plumbing in osra's public namespace under names nobody would choose for it. `type` (the string
 // 'bidirectional'), `init`, `startBidirectionalConnection`, `CONTEXT`, `asExposed`,
-// `createConnectionQueue`, `isContextual`, `mergeRevivableModules` and `normalizeTransport` are all
-// internal; import them from their own module if you are working inside osra.
+// `binaryNegotiation`, `createConnectionQueue`, `isContextual`, `mergeRevivableModules` and
+// `normalizeTransport` are all internal; import them from their own module if you are working inside osra.
 export type {
   InitMessage, Messages,
   // not ConnectionContext: this module declares its own, which shadowed the star export anyway
@@ -119,12 +122,15 @@ export const startConnections = <
 
   const uuid: Uuid = _uuid ?? globalThis.crypto.randomUUID()
 
+  // Shared by every connection: negotiating structured clone changes a connection's serialization, never whether the transport has a transfer list
+  const canTransfer = canTransferTransport(transport)
+
   const sendEnvelope = (message: MessageVariant, targetOrigin: string = origin) => {
     const envelope = { [OSRA_KEY]: key, name, uuid, ...message }
-    const transferables = getTransferableObjects(envelope)
+    const transferables = canTransfer ? getTransferableObjects(envelope) : []
     sendOsraMessage(transport, envelope, targetOrigin, transferables)
     // after the post, not before: a local end whose peer was just handed over may close now
-    markPortsShipped(transferables, !isJsonOnlyTransport(transport))
+    markPortsShipped(transferables, canTransfer)
   }
 
   const sendMessage = (message: MessageVariant, targetOrigin?: string) => {
@@ -144,6 +150,7 @@ export const startConnections = <
     connectionContexts,
     getUuid: () => uuid,
     presetRemoteUuid,
+    ...binaryNegotiation(_transport, transport),
     sendMessage,
     protocolEventTarget,
     rejectRemoteValue,

@@ -3,7 +3,7 @@ import type { BoxBase as BoxBaseType, RevivableContext, UnderlyingType } from '.
 
 import { BoxBase } from './utils.js'
 import { currentWalk } from './walk.js'
-import { instanceOfAny, isJsonOnlyTransport } from '../utils/type-guards.js'
+import { canTransferTransport, instanceOfAny } from '../utils/type-guards.js'
 import { recursiveBox, recursiveRevive } from './index.js'
 
 export const type = 'transfer' as const
@@ -87,7 +87,7 @@ export const box = <T extends Capable, TContext extends RevivableContext>(
       ...BoxBase,
       type,
       inner: recursiveBox(wrapper.value, context),
-      degraded: isJsonOnlyTransport(context.transport),
+      degraded: !canTransferTransport(context.transport),
     } as unknown as BoxedTransfer<T>
   } finally {
     if (walk) walk.transferDepth--

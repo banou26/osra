@@ -1,6 +1,6 @@
 import type { ConnectionMessage } from './connections/index.js'
 import type { TypedEventTarget } from './utils/typed-event-target.js'
-import type { IsJsonOnlyTransport } from './utils/type-guards.js'
+import type { CanTransferTransport, IsJsonOnlyTransport } from './utils/type-guards.js'
 import type {
   DefaultRevivableModules, RevivableModule,
   InferMessages, InferRevivables, RevivableContext
@@ -59,13 +59,22 @@ export type StructurableTransferable =
   | Set<StructurableTransferable>
 
 /** "Free" types in `Capable` - narrows to `Jsonable` on JSON transports so
- *  user code can't type a `Date`/`File`/etc. that JSON would silently coerce.
- *  Modules that DO support JSON (date, map, set, bigint, …) put their type
- *  back via `InferRevivables`. */
+ *  user code can't type a `Date`/`File`/etc. that JSON would silently coerce,
+ *  and to `Structurable` on a transport with no transfer list, where a value
+ *  that can only be transferred (OffscreenCanvas, TransformStream, …) cannot cross.
+ *  Modules that DO support those transports (date, map, set, bigint, messagePort, …)
+ *  put their type back via `InferRevivables`. */
 type CapableBase<Ctx extends RevivableContext> =
   IsJsonOnlyTransport<Ctx['transport']> extends true
     ? Jsonable | undefined | void
-    : StructurableTransferable
+    : CanTransferTransport<Ctx['transport']> extends false
+      ? Structurable | ClonableTransferable
+      : StructurableTransferable
+
+/** The transferables structured clone can also copy, besides the ones `Structurable` already
+ *  names: VideoFrame and AudioData. Picked out by shape, because naming them would put types an
+ *  older DOM lib lacks into the shipped declarations. */
+type ClonableTransferable = Extract<Transferable, { clone(): unknown, close(): void }>
 
 export type Capable<
   TModules extends readonly RevivableModule[] = DefaultRevivableModules,
@@ -118,7 +127,9 @@ export type MessageBase = {
 }
 
 export type ProtocolMessage =
-  | { type: 'announce', remoteUuid?: Uuid }
+  /** `binaryProbe` is one byte (0xa5) in an ArrayBuffer, sent over WebExtension transports only: it
+   *  arrives intact when the channel serializes with structured clone and as `{}` when it uses JSON. */
+  | { type: 'announce', remoteUuid?: Uuid, binaryProbe?: ArrayBuffer }
   | { type: 'close', remoteUuid: Uuid }
 
 export type MessageVariant<

@@ -8,23 +8,61 @@ import type { ConnectionContext } from './index.js'
 import type { TypedEventTarget } from '../utils/typed-event-target.js'
 
 import { defaultRevivableModules } from '../revivables/index.js'
-import { isJsonOnlyTransport, isCustomTransport } from '../utils/type-guards.js'
+import {
+  isJsonOnlyTransport, isCustomTransport,
+  isNonTransferablePlatformTransport, isWebExtensionTransport,
+} from '../utils/type-guards.js'
+
+type TransportFields = { isJson?: boolean, canTransfer?: boolean, emit?: unknown, receive?: unknown }
+
+// never read a field off a bare platform transport: a cross-origin window throws on property access
+const transportFields = (transport: Transport): TransportFields =>
+  isCustomTransport(transport)
+    ? transport as TransportFields
+    : { emit: transport, receive: transport }
 
 export const normalizeTransport = (transport: Transport): Transport => {
-  const custom = isCustomTransport(transport)
-  const emit = custom ? (transport as { emit?: unknown }).emit : transport
-  const receive = custom ? (transport as { receive?: unknown }).receive : transport
+  const { emit, receive, isJson: explicitIsJson, canTransfer: explicitCanTransfer } = transportFields(transport)
   // probe the embedded platform transports, not the wrapper: a custom { emit: webSocket } is JSON-only even though the wrapper is not
   const isJson =
-    custom && 'isJson' in transport && transport.isJson !== undefined
-      ? transport.isJson
-      : (emit !== undefined && isJsonOnlyTransport(emit))
-        || (receive !== undefined && isJsonOnlyTransport(receive))
+    explicitIsJson
+    ?? ((emit !== undefined && isJsonOnlyTransport(emit))
+      || (receive !== undefined && isJsonOnlyTransport(receive)))
+  const canTransfer =
+    !isJson
+    && explicitCanTransfer !== false
+    && !isNonTransferablePlatformTransport(emit)
+    && !isNonTransferablePlatformTransport(receive)
   return {
     isJson,
+    canTransfer,
     ...(emit !== undefined ? { emit } : {}),
     ...(receive !== undefined ? { receive } : {}),
   } as Transport
+}
+
+/** How a connection over this transport settles between JSON and structured clone.
+ *
+ *  A WebExtension port or runtime serializes with structured clone on Firefox, and on Chrome 148+
+ *  and Safari with `"message_serialization": "structured_clone"` in the manifest, and with JSON
+ *  everywhere else. Nothing on the object says which, so both ends put a one-byte ArrayBuffer in
+ *  their `announce` and look at what arrives: JSON turns it into `{}`.
+ *
+ *  - `canAutoProbeBinary`: `isJson` was left unset on a WebExtension transport, so this side starts
+ *    on JSON and moves a connection to structured clone when its peer's probe arrives intact.
+ *  - `shouldAttachBinaryProbe`: this side sends the probe. Also true for an explicit
+ *    `isJson: false` over a WebExtension transport, which is already on structured clone and says
+ *    so, so that a probing peer joins it.
+ *
+ *  An explicit `isJson` is never overridden, and a WebSocket is never probed. */
+export const binaryNegotiation = (raw: Transport, normalized: Transport) => {
+  const { emit, receive, isJson: explicitIsJson } = transportFields(raw)
+  const isWebExtension = isWebExtensionTransport(emit) || isWebExtensionTransport(receive)
+  const canAutoProbeBinary = isWebExtension && explicitIsJson === undefined
+  return {
+    canAutoProbeBinary,
+    shouldAttachBinaryProbe: canAutoProbeBinary || (isWebExtension && !isJsonOnlyTransport(normalized)),
+  }
 }
 
 /** Resolves the final revivable module list. The user supplies a function
@@ -62,6 +100,9 @@ export type ProtocolContext<
   connectionContexts: Map<string, ConnectionContext<TModules>>
   getUuid: () => Uuid
   presetRemoteUuid?: Uuid
+  /** See `binaryNegotiation`. */
+  canAutoProbeBinary: boolean
+  shouldAttachBinaryProbe: boolean
   /** targetOrigin overrides the configured origin for this one send - only
    *  the unsolicited announce beacon broadcasts with '*'. */
   sendMessage: (message: MessageVariant, targetOrigin?: string) => void

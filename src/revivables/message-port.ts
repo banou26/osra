@@ -11,7 +11,7 @@ import { BoxBase } from './utils.js'
 import { recursiveRevive } from './index.js'
 import { boxMessage } from './walk.js'
 import { getTransferableObjects } from '../utils/transferable.js'
-import { isJsonOnlyTransport } from '../utils/type-guards.js'
+import { canTransferTransport } from '../utils/type-guards.js'
 import { EventChannel, EventPort } from '../utils/event-channel.js'
 import { trackGc } from '../utils/gc-tracker.js'
 import { onTeardown } from '../utils/teardown.js'
@@ -263,7 +263,7 @@ export const box = <T, T2 extends RevivableContext = RevivableContext>(
 ): BoxedMessagePort<T> => {
   // synthetic EventPorts are not structured-clonable, so even a clone transport routes them via portId
   const synthetic = value instanceof EventPort
-  if (!synthetic && !isJsonOnlyTransport(context.transport)) {
+  if (!synthetic && canTransferTransport(context.transport)) {
     return {
       ...BoxBase, type, port: value,
       ...(options?.autoBox ? { autoBox: true } : {}),
@@ -449,7 +449,7 @@ const createProtocolPort = <T>(
 export const createRevivableChannel = <T extends Capable>(
   context: RevivableContext,
 ): { localPort: AnyPort<T>, boxedRemote: BoxedMessagePort<T> } => {
-  if (isJsonOnlyTransport(context.transport)) {
+  if (!canTransferTransport(context.transport)) {
     const { port1, port2 } = new EventChannel<T, T>()
     return {
       localPort: port1,

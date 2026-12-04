@@ -2,7 +2,7 @@ import type { Transport } from '../../src'
 
 import { expect } from 'chai'
 
-import { expose, identity } from '../../src/index'
+import { canTransferTransport, expose, identity } from '../../src/index'
 import { EventChannel, EventPort } from '../../src/utils/event-channel'
 
 // wired up by the spec runner via page.exposeFunction, and waits for FinalizationRegistry callbacks
@@ -416,9 +416,9 @@ export const closingARevivedPortClosesTheSenderSide = async (transport: Transpor
 }
 
 /** A relayed port the caller received and dropped closes the side that sent it once it is collected.
- *  Only a JSON transport relays a MessagePort; a structured one transfers it outright. */
+ *  Only a transport with no transfer list relays a MessagePort; another transfers it outright. */
 export const droppedRelayedPortClosesTheSenderSide = async (transport: Transport) => {
-  if (!('isJson' in transport && transport.isJson === true)) return
+  if (canTransferTransport(transport)) return
   const inner = new MessageChannel()
   let senderCloses = 0
   inner.port2.addEventListener('close', () => { senderCloses++ })

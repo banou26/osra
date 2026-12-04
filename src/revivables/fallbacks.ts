@@ -1,7 +1,7 @@
 import type { BoxBase as BoxBaseType, RevivableContext } from './utils.js'
 
 import { BoxBase } from './utils.js'
-import { instanceOfAny, isJsonOnlyTransport } from '../utils/type-guards.js'
+import { canTransferTransport, instanceOfAny, isJsonOnlyTransport, isMustTransfer } from '../utils/type-guards.js'
 
 type AnyCtor = abstract new (...args: any[]) => unknown
 
@@ -93,12 +93,18 @@ const isTransferable = (value: unknown): value is Transferable =>
 export const transferable = {
   type: 'transferable',
   capableOnly: true,
+  // ExtractType elides this module on a transport with no transfer list; ImageBitmap stays Capable there through `Structurable`, as it does at runtime
+  needsTransfer: true,
   objectsOnly: true,
   isType: isTransferable,
   box: (value: Transferable, context: RevivableContext<any>): Transferable => {
+    const name = value.constructor?.name || 'Transferable'
     if (isJsonOnlyTransport(context.transport)) {
-      const name = value.constructor?.name || 'Transferable'
       throw new TypeError(`osra: ${name} is only supported on structured-clone transports`)
+    }
+    // ImageBitmap, VideoFrame and AudioData can also be cloned, so those still cross without a transfer list
+    if (isMustTransfer(value) && !canTransferTransport(context.transport)) {
+      throw new TypeError(`osra: ${name} can only be transferred, and this transport has no transfer list (canTransfer: false)`)
     }
     return value
   },

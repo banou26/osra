@@ -1,8 +1,14 @@
+import { expose } from '../../src/index'
 import type {
   Capable, Structurable, Jsonable, Remote,
   RevivableModule, RevivableContext, BoxBase,
   DeepReplaceWithBox, ReplaceWithBox,
 } from '../../src/index'
+import type {
+  CanTransferTransport, IsJsonOnlyTransport,
+  WebExtOnConnect, WebExtOnMessage, WebExtPort, WebExtRuntime,
+} from '../../src/index'
+import type { BoxedBuffer } from '../../src/revivables/utils'
 import type { BoxedMap } from '../../src/revivables/map'
 import type { BoxedSet } from '../../src/revivables/set'
 import type { DefaultRevivableModule } from '../../src/revivables'
@@ -89,6 +95,103 @@ type _CapableJsonCtxPositives = [
   Expect<Assignable<symbol, Capable<DefaultRevivableModule[], JsonCtx>>>,
 ]
 
+// Serialization and having a transfer list are separate. A WebExtension port has neither by type:
+// a connection over a bare one may settle on structured clone at runtime, so the compile-time check
+// stays on what it falls back to, JSON. Saying `isJson: false` moves it to structured clone, and the
+// port still has no transfer list.
+type MessageHandlers = { emit: (message: unknown) => void, receive: (listener: unknown) => void }
+type WrappedPort = { emit: WebExtPort, receive: WebExtPort }
+type BinaryPort = { isJson: false, emit: WebExtPort, receive: WebExtPort }
+type CloneOnly = { isJson: false, canTransfer: false } & MessageHandlers
+
+type _IsJsonOnlyTransport = [
+  Expect<Equals<IsJsonOnlyTransport<WebExtPort>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<WebExtRuntime>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<WebExtOnConnect>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<WebExtOnMessage>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<WebSocket>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<{ isJson: true } & MessageHandlers>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<{ isJson: true, emit: WebExtPort, receive: WebExtPort }>, true>>,
+  Expect<Equals<IsJsonOnlyTransport<BinaryPort>, false>>,
+  Expect<Equals<IsJsonOnlyTransport<CloneOnly>, false>>,
+  Expect<Equals<IsJsonOnlyTransport<MessageHandlers>, false>>,
+  Expect<Equals<IsJsonOnlyTransport<Window>, false>>,
+  Expect<Equals<IsJsonOnlyTransport<MessagePort>, false>>,
+]
+
+type _CanTransferTransport = [
+  Expect<Equals<CanTransferTransport<Window>, true>>,
+  Expect<Equals<CanTransferTransport<Worker>, true>>,
+  Expect<Equals<CanTransferTransport<MessagePort>, true>>,
+  Expect<Equals<CanTransferTransport<MessageHandlers>, true>>,
+  Expect<Equals<CanTransferTransport<{ isJson: false, canTransfer: true } & MessageHandlers>, true>>,
+  Expect<Equals<CanTransferTransport<{ isJson: false, emit: Window, receive: Window }>, true>>,
+  Expect<Equals<CanTransferTransport<{ emit: any, receive: any }>, true>>,
+  Expect<Equals<CanTransferTransport<WebSocket>, false>>,
+  Expect<Equals<CanTransferTransport<WebExtPort>, false>>,
+  Expect<Equals<CanTransferTransport<WebExtRuntime>, false>>,
+  Expect<Equals<CanTransferTransport<WebExtOnConnect>, false>>,
+  Expect<Equals<CanTransferTransport<WebExtOnMessage>, false>>,
+  Expect<Equals<CanTransferTransport<{ isJson: true } & MessageHandlers>, false>>,
+  Expect<Equals<CanTransferTransport<CloneOnly>, false>>,
+  Expect<Equals<CanTransferTransport<{ canTransfer: false } & MessageHandlers>, false>>,
+  Expect<Equals<CanTransferTransport<BinaryPort>, false>>,
+  Expect<Equals<CanTransferTransport<WrappedPort>, false>>,
+  Expect<Equals<CanTransferTransport<{ isJson: false, emit: WebSocket, receive: WebSocket }>, false>>,
+  Expect<Equals<CanTransferTransport<{ isJson: false, emit: WebExtRuntime }>, false>>,
+  Expect<Equals<CanTransferTransport<{ isJson: false, receive: WebExtOnMessage }>, false>>,
+  Expect<Equals<CanTransferTransport<{ isJson: false, emit: Window, receive: WebExtPort }>, false>>,
+]
+
+type CloneOnlyCtx = RevivableContext & { transport: CloneOnly }
+type BinaryPortCtx = RevivableContext & { transport: BinaryPort }
+type BarePortCtx = RevivableContext & { transport: WebExtPort }
+type WrappedPortCtx = RevivableContext & { transport: WrappedPort }
+
+// structured clone without a transfer list: everything that clones, and everything osra carries over
+// its own channel, but nothing that can only be moved
+type _CapableWithoutTransferPositives = [
+  Expect<Assignable<Blob, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<File, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<RegExp, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<ImageBitmap, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<Uint8Array, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<MessagePort, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<ReadableStream, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<WritableStream, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<() => Promise<number>, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<{ file: File, stream: ReadableStream }, Capable<DefaultRevivableModule[], BinaryPortCtx>>>,
+]
+
+// What can only be moved. An EventTarget subclass (OffscreenCanvas, RTCDataChannel) is not in this
+// list on any transport, JSON included: the eventTarget module makes every EventTarget Capable.
+type _CapableWithoutTransferNegatives = [
+  Expect<Equals<TransformStream extends Capable<DefaultRevivableModule[], CloneOnlyCtx> ? true : false, false>>,
+  Expect<Equals<TransformStream extends Capable<DefaultRevivableModule[], BinaryPortCtx> ? true : false, false>>,
+  Expect<Equals<{ pipe: TransformStream } extends Capable<DefaultRevivableModule[], CloneOnlyCtx> ? true : false, false>>,
+  // and with a transfer list it crosses
+  Expect<Assignable<TransformStream, Capable<DefaultRevivableModule[], CloneCtx>>>,
+  // a VideoFrame can be cloned as well as moved, like the ImageBitmap above
+  Expect<Assignable<VideoFrame, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+  Expect<Assignable<AudioData, Capable<DefaultRevivableModule[], CloneOnlyCtx>>>,
+]
+
+// a port handed over without `isJson` is checked as JSON, bare or wrapped
+type _CapableBarePort = [
+  Expect<Equals<File extends Capable<DefaultRevivableModule[], BarePortCtx> ? true : false, false>>,
+  Expect<Equals<Blob extends Capable<DefaultRevivableModule[], BarePortCtx> ? true : false, false>>,
+  Expect<Assignable<Uint8Array, Capable<DefaultRevivableModule[], BarePortCtx>>>,
+  Expect<Assignable<ReadableStream, Capable<DefaultRevivableModule[], BarePortCtx>>>,
+  Expect<Assignable<Uint8Array, Capable<DefaultRevivableModule[], WrappedPortCtx>>>,
+]
+
+type _BoxedBuffer = [
+  Expect<Equals<BoxedBuffer<BarePortCtx>, { base64Buffer: string }>>,
+  Expect<Equals<BoxedBuffer<JsonCtx>, { base64Buffer: string }>>,
+  Expect<Assignable<{ arrayBuffer: ArrayBuffer }, BoxedBuffer<BinaryPortCtx>>>,
+  Expect<Assignable<{ arrayBuffer: ArrayBuffer }, BoxedBuffer<CloneOnlyCtx>>>,
+]
+
 // Function & Promise box-replacement aren't asserted here: TS's inference of `infer B` over a
 // generic `box<T>(...)` signature loses the parameter on the way through `FindMatchingBox`
 
@@ -147,6 +250,8 @@ export const __types = () => null as unknown as
   | [_CheckMapReplaced, _CheckSetReplaced, _CheckBigIntReplaced]
   | [_CheckPlainPassthrough, _CheckDeepObjMap, _CheckDeepArrMap]
   | [_PointTypeLiteral]
+  | [_IsJsonOnlyTransport, _CanTransferTransport, _BoxedBuffer]
+  | [_CapableWithoutTransferPositives, _CapableWithoutTransferNegatives, _CapableBarePort]
 
 // A Map, a Set and a ReadableStream carry values through the same box/revive path as anything else,
 // so their contents come out in remote shape: functions inside them are promise-returning here.
@@ -170,3 +275,23 @@ type _RemoteEventTargets = [
   Expect<Equals<Remote<MessagePort>, MessagePort>>,
   Expect<Equals<Remote<AbortSignal>, AbortSignal>>,
 ]
+
+// `expose` itself, on the transports the two properties separate
+declare const port: WebExtPort
+const exposeTypeChecks = () => {
+  const handlers = { emit: (_message: unknown) => {}, receive: (_listener: unknown) => {} }
+
+  expose({ file: new File([], ''), stream: new ReadableStream(), fn: async () => 1 }, { transport: { isJson: false, emit: port, receive: port } })
+  expose({ file: new File([], ''), port: new MessageChannel().port1 }, { transport: { isJson: false, canTransfer: false, ...handlers } })
+  expose({ bytes: new Uint8Array(1), fn: async () => 1 }, { transport: port })
+  expose({ bytes: new Uint8Array(1), fn: async () => 1 }, { transport: { emit: port, receive: port } })
+
+  // @ts-expect-error a File on a bare port is checked as JSON, which is what the port may fall back to
+  expose({ file: new File([], '') }, { transport: port })
+  // @ts-expect-error a TransformStream can only be transferred, and a port has no transfer list
+  expose({ pipe: new TransformStream() }, { transport: { isJson: false, emit: port, receive: port } })
+  // @ts-expect-error nor has a custom transport that says so
+  expose({ pipe: new TransformStream() }, { transport: { isJson: false, canTransfer: false, ...handlers } })
+  expose({ pipe: new TransformStream() }, { transport: { isJson: false, ...handlers } })
+}
+void exposeTypeChecks

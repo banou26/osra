@@ -108,6 +108,24 @@ const resolvers = {
 export type Resolvers = typeof resolvers
 
 chrome.runtime.onConnect.addListener(async (port) => {
+  // sends back whatever arrives, so a test can see what the port itself does to a value
+  if (port.name.startsWith('raw-echo-')) {
+    port.onMessage.addListener(message => port.postMessage(message))
+    return
+  }
+  // the three ways a port can be handed to expose: bare, told to use JSON, told to use structured clone
+  if (port.name.startsWith('binary-bare-')) {
+    expose<ContentScriptResolvers>(resolvers, { transport: port })
+    return
+  }
+  if (port.name.startsWith('binary-json-')) {
+    expose<ContentScriptResolvers>(resolvers, { transport: { isJson: true, emit: port, receive: port } })
+    return
+  }
+  if (port.name.startsWith('binary-explicit-')) {
+    expose<ContentScriptResolvers>(resolvers, { transport: { isJson: false, emit: port, receive: port } })
+    return
+  }
   // Its own branch on purpose: the `content-` arm overwrites the shared `contentApi` every other test reads
   if (port.name.startsWith('disconnect-probe-')) {
     expose<ContentScriptResolvers>(resolvers, {

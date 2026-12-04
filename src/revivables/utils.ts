@@ -5,7 +5,7 @@ import type {
   Uuid,
 } from '../types.js'
 import type { Transport } from '../utils/transport.js'
-import type { IsJsonOnlyTransport } from '../utils/type-guards.js'
+import type { CanTransferTransport, IsJsonOnlyTransport } from '../utils/type-guards.js'
 
 import { OSRA_BOX } from '../types.js'
 import { isJsonOnlyTransport } from '../utils/type-guards.js'
@@ -36,13 +36,19 @@ export type RevivableContext<
 
 /** Extract the type a module's `isType` narrows to. Modules marked
  *  `capableOnly: true` (clonable, transferable) contribute `never` on JSON
- *  transports so users can't type values JSON would silently drop. */
+ *  transports so users can't type values JSON would silently drop, and one
+ *  also marked `needsTransfer: true` (transferable) contributes `never` on a
+ *  transport with no transfer list. */
 export type ExtractType<T, Ctx extends RevivableContext = RevivableContext> =
   T extends { capableOnly: true }
     ? IsJsonOnlyTransport<Ctx['transport']> extends true
       ? never
-      : T extends { isType: (value: unknown) => value is infer S } ? S : never
-    : T extends { isType: (value: unknown) => value is infer S } ? S : never
+      : T extends { needsTransfer: true }
+        ? CanTransferTransport<Ctx['transport']> extends false ? never : IsTypeOf<T>
+        : IsTypeOf<T>
+    : IsTypeOf<T>
+
+type IsTypeOf<T> = T extends { isType: (value: unknown) => value is infer S } ? S : never
 
 export type ExtractMessages<T> =
   T extends { Messages?: infer B }

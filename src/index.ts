@@ -3,7 +3,7 @@ import type { DefaultRevivableModules, RevivableContext } from './revivables/ind
 import type { RevivableModule } from './revivables/index.js'
 import type { Connected, Contextual, Exposed, StartConnectionsOptions } from './connections/utils.js'
 import type { Context, Transport } from './utils/transport.js'
-import type { IsJsonOnlyTransport } from './utils/type-guards.js'
+import type { CanTransferTransport, IsJsonOnlyTransport } from './utils/type-guards.js'
 import type {
   BadFieldValue, BadFieldPath, BadFieldParent,
   ErrorMessage, BadValue, Path, ParentObject
@@ -29,9 +29,9 @@ type RevivableContextOf<TTransport extends Transport> = RevivableContext & { tra
 // pass under the broad `RevivableContext`, whose transport union resolves to structured-clone
 // semantics), blame the transport instead of the value
 /** Error text for a failed check. When the value only fails because the
- *  transport is JSON (it would pass under the broad `RevivableContext`,
- *  whose transport union resolves to structured-clone semantics), blame
- *  the transport instead of the value. */
+ *  transport is JSON or has no transfer list (it would pass under the broad
+ *  `RevivableContext`, whose transport union resolves to structured-clone
+ *  semantics with a transfer list), blame the transport instead of the value. */
 type CapableCheckMessage<
   T,
   TModules extends readonly RevivableModule[],
@@ -41,7 +41,11 @@ type CapableCheckMessage<
     ? [T] extends [Capable<TModules, RevivableContext>]
       ? 'Value type is only supported on structured-clone transports, not on JSON transports'
       : 'Value type must resolve to a Capable'
-    : 'Value type must resolve to a Capable'
+    : CanTransferTransport<Ctx['transport']> extends false
+      ? [T] extends [Capable<TModules, RevivableContext>]
+        ? 'Value type can only be transferred, and this transport has no transfer list'
+        : 'Value type must resolve to a Capable'
+      : 'Value type must resolve to a Capable'
 
 type CapableCheck<
   T,

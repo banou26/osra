@@ -4,7 +4,7 @@ import { expect } from 'chai'
 
 import { toHex } from './utils'
 
-import { expose, transfer } from '../../src/index'
+import { canTransferTransport, expose, transfer } from '../../src/index'
 import { EventChannel, type EventPort } from '../../src/utils/event-channel'
 
 const hashToHex = async (arrayBuffer: BufferSource) =>
@@ -32,8 +32,8 @@ export const transferredBufferIsDetached = async (transport: Transport) => {
   new Uint8Array(buffer).fill(5)
   const result = await remote(transfer(buffer))
   expect(result).to.equal(1024)
-  // JSON-only transports serialize to base64 and always "copy", so detachment isn't observable there
-  if (!('isJson' in transport && transport.isJson === true)) {
+  // a transport with no transfer list (JSON, or canTransfer: false) always copies, so detachment isn't observable there
+  if (canTransferTransport(transport)) {
     expect(buffer.byteLength).to.equal(0)
   }
 }
@@ -77,7 +77,7 @@ export const transferTwiceInlineStillTransfers = async (transport: Transport) =>
   const buffer = new ArrayBuffer(128)
   const result = await remote(transfer(transfer(buffer)))
   expect(result).to.equal(128)
-  if (!('isJson' in transport && transport.isJson === true)) {
+  if (canTransferTransport(transport)) {
     expect(buffer.byteLength).to.equal(0)
   }
 }
@@ -92,7 +92,7 @@ export const transferTypedArrayMovesUnderlyingBuffer = async (transport: Transpo
   const originalHash = await hashToHex(u8.buffer as ArrayBuffer)
   const result = await remote(transfer(u8))
   expect(result).to.equal(256)
-  if (!('isJson' in transport && transport.isJson === true)) {
+  if (canTransferTransport(transport)) {
     expect(u8.byteLength).to.equal(0)
   }
   expect(originalHash.length).to.equal(64)
@@ -184,7 +184,7 @@ export const transferStreamMovesChunkBuffers = async (transport: Transport) => {
   const result = await remote(transfer(stream))
   expect(result.total).to.equal(1024 + 2048)
   expect(result.first).to.equal(8)
-  if ('isJson' in transport && transport.isJson === true) {
+  if (!canTransferTransport(transport)) {
     expect(buffer.byteLength).to.equal(1024)
     expect(u8.byteLength).to.equal(2048)
   } else {
@@ -217,7 +217,7 @@ export const transferStreamMovesNestedChunkBuffers = async (transport: Transport
 
   const result = await remote(transfer(stream))
   expect(result).to.deep.equal([1, 512, 4])
-  if ('isJson' in transport && transport.isJson === true) {
+  if (!canTransferTransport(transport)) {
     expect(data.byteLength).to.equal(512)
   } else {
     expect(data.byteLength).to.equal(0)
@@ -259,7 +259,7 @@ export const transferStreamPropagatesToNestedStream = async (transport: Transpor
 
   const result = await remote(transfer(stream))
   expect(result).to.equal(256)
-  if ('isJson' in transport && transport.isJson === true) {
+  if (!canTransferTransport(transport)) {
     expect(innerU8.byteLength).to.equal(256)
   } else {
     expect(innerU8.byteLength).to.equal(0)
@@ -281,7 +281,7 @@ export const transferResponseMovesBodyChunks = async (transport: Transport) => {
 
   const result = await remote(transfer(new Response(stream)))
   expect(result).to.equal('hello response body')
-  if ('isJson' in transport && transport.isJson === true) {
+  if (!canTransferTransport(transport)) {
     expect(u8.byteLength).to.be.greaterThan(0)
   } else {
     expect(u8.byteLength).to.equal(0)
@@ -325,7 +325,7 @@ export const transferRequestMovesBodyChunks = async (transport: Transport) => {
 
   const result = await remote(transfer(request))
   expect(result).to.equal('hello request body')
-  if ('isJson' in transport && transport.isJson === true) {
+  if (!canTransferTransport(transport)) {
     expect(u8.byteLength).to.be.greaterThan(0)
   } else {
     expect(u8.byteLength).to.equal(0)
@@ -348,7 +348,7 @@ export const transferWritableMovesWrittenChunks = async (transport: Transport) =
   await writer.close()
   expect(received?.byteLength).to.equal(1024)
   expect(received?.[0]).to.equal(6)
-  if ('isJson' in transport && transport.isJson === true) {
+  if (!canTransferTransport(transport)) {
     expect(u8.byteLength).to.equal(1024)
   } else {
     expect(u8.byteLength).to.equal(0)
@@ -392,7 +392,7 @@ export const transferStreamMovesManyChunksBeyondFirstWindow = async (transport: 
   expect(result.count).to.equal(CHUNKS)
   expect(result.total).to.equal(CHUNKS * SIZE)
   const detached = sent.filter(u8 => u8.byteLength === 0).length
-  if ('isJson' in transport && transport.isJson === true) expect(detached).to.equal(0)
+  if (!canTransferTransport(transport)) expect(detached).to.equal(0)
   else expect(detached).to.equal(CHUNKS)
 }
 
@@ -416,7 +416,7 @@ export const transferStreamAsReturnValueMovesChunks = async (transport: Transpor
   await reader.read()
   expect(chunk?.byteLength).to.equal(128)
   expect(chunk?.[0]).to.equal(7)
-  if ('isJson' in transport && transport.isJson === true) expect(u8.byteLength).to.equal(128)
+  if (!canTransferTransport(transport)) expect(u8.byteLength).to.equal(128)
   else expect(u8.byteLength).to.equal(0)
 }
 
@@ -437,12 +437,12 @@ export const transferWritableMovesNestedChunkBuffers = async (transport: Transpo
   expect(received?.id).to.equal(2)
   expect(received?.data.byteLength).to.equal(512)
   expect(received?.data[0]).to.equal(5)
-  if ('isJson' in transport && transport.isJson === true) expect(data.byteLength).to.equal(512)
+  if (!canTransferTransport(transport)) expect(data.byteLength).to.equal(512)
   else expect(data.byteLength).to.equal(0)
 }
 
 export const transferStreamMovesDataViewChunks = async (transport: Transport) => {
-  if ('isJson' in transport && transport.isJson === true) return
+  if (!canTransferTransport(transport)) return
   const value = async (stream: ReadableStream<DataView>) => {
     const reader = stream.getReader()
     const { value: view } = await reader.read()
@@ -469,7 +469,7 @@ export const transferStreamMovesDataViewChunks = async (transport: Transport) =>
 }
 
 export const transferDataViewMovesUnderlyingBuffer = async (transport: Transport) => {
-  if ('isJson' in transport && transport.isJson === true) return
+  if (!canTransferTransport(transport)) return
   const value = async (view: DataView) => ({ byteLength: view.byteLength, first: view.getUint8(0) })
   expose(value, { transport })
   const remote = await expose<typeof value>({}, { transport })
@@ -498,7 +498,7 @@ export const transferTypedArrayPartialViewKeepsOriginal = async (transport: Tran
 }
 
 export const transferStreamMovesVideoFrameChunks = async (transport: Transport) => {
-  if ('isJson' in transport && transport.isJson === true) return
+  if (!canTransferTransport(transport)) return
   if (typeof VideoFrame === 'undefined') return
   const value = async (stream: ReadableStream<{ frame: VideoFrame }>) => {
     const reader = stream.getReader()
@@ -720,7 +720,7 @@ export const transferredBufferDataRoundTrips = async (transport: Transport) => {
 
 // OffscreenCanvas also extends EventTarget: it must not get boxed into an eventTarget husk
 export const offscreenCanvasTransfersAsCanvas = async (transport: Transport) => {
-  if ('isJson' in transport && transport.isJson === true) return
+  if (!canTransferTransport(transport)) return
 
   // a canvas with a context can't be transferred, so this transfers a fresh canvas and draws in the worker
   const value = async (canvas: OffscreenCanvas) => {
@@ -744,7 +744,7 @@ export const offscreenCanvasTransfersAsCanvas = async (transport: Transport) => 
 // regression: isWrappableTransferable omitted VideoFrame/AudioData, so transfer() silently
 // degraded to a copy
 export const videoFrameTransferDetachesSource = async (transport: Transport) => {
-  if ('isJson' in transport && transport.isJson === true) return
+  if (!canTransferTransport(transport)) return
   if (typeof VideoFrame === 'undefined') return
 
   const value = async (frame: VideoFrame) => {
@@ -766,7 +766,7 @@ export const videoFrameTransferDetachesSource = async (transport: Transport) => 
 }
 
 export const audioDataTransferDetachesSource = async (transport: Transport) => {
-  if ('isJson' in transport && transport.isJson === true) return
+  if (!canTransferTransport(transport)) return
   if (typeof AudioData === 'undefined') return
 
   const value = async (data: AudioData) => {

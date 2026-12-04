@@ -1,25 +1,9 @@
 import { transfer } from '../revivables/transfer.js'
 import { isQuotedBox } from '../revivables/quote.js'
 import { isRevivableBox } from '../revivables/utils.js'
-import { instanceOfAny, isSharedArrayBuffer, isTransferable } from './type-guards.js'
+import { isMustTransfer, isSharedArrayBuffer, isTransferable } from './type-guards.js'
 
 export { transfer }
-
-// Structured clone can't copy these, so they must go on the transfer list - opt-in or not.
-const isMustTransfer = (value: unknown): value is Transferable =>
-  instanceOfAny(value, [
-    globalThis.MessagePort,
-    globalThis.ReadableStream,
-    globalThis.WritableStream,
-    globalThis.TransformStream,
-    globalThis.OffscreenCanvas,
-    (globalThis as { MediaSourceHandle?: abstract new (...args: any[]) => unknown }).MediaSourceHandle,
-    (globalThis as { MediaStreamTrack?: abstract new (...args: any[]) => unknown }).MediaStreamTrack,
-    (globalThis as { MIDIAccess?: abstract new (...args: any[]) => unknown }).MIDIAccess,
-    (globalThis as { RTCDataChannel?: abstract new (...args: any[]) => unknown }).RTCDataChannel,
-    (globalThis as { WebTransportReceiveStream?: abstract new (...args: any[]) => unknown }).WebTransportReceiveStream,
-    (globalThis as { WebTransportSendStream?: abstract new (...args: any[]) => unknown }).WebTransportSendStream,
-  ])
 
 // `degraded` (set by transfer.box) means the wrapper is a no-op here.
 const isTransferBox = (value: unknown): value is { inner: unknown, degraded: boolean } =>

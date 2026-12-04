@@ -107,6 +107,20 @@ export type BidirectionalConnection<
   remoteValue: Promise<Capable>
 }
 
+const BINARY_PROBE_BYTE = 0xa5
+
+const createBinaryProbe = (): ArrayBuffer => {
+  const probe = new ArrayBuffer(1)
+  new Uint8Array(probe)[0] = BINARY_PROBE_BYTE
+  return probe
+}
+
+// the toString arm is for an ArrayBuffer of another realm (a Firefox content script sees an Xray wrapper), which fails instanceof
+const isValidBinaryProbe = (probe: unknown): boolean =>
+  (probe instanceof ArrayBuffer || Object.prototype.toString.call(probe) === '[object ArrayBuffer]')
+  && (probe as ArrayBuffer).byteLength === 1
+  && new Uint8Array(probe as ArrayBuffer)[0] === BINARY_PROBE_BYTE
+
 /** Mounts bidirectional mode on the shared protocol context. Only active
  *  when the transport can both emit and receive. */
 export const init = <TModules extends readonly RevivableModule[]>(
@@ -114,16 +128,47 @@ export const init = <TModules extends readonly RevivableModule[]>(
 ): void => {
   if (!(isEmitTransport(ctx.transport) && isReceiveTransport(ctx.transport))) return
 
+  const sendAnnounce = (remoteUuid: Uuid | undefined, withProbe: boolean, targetOrigin?: string) => {
+    const announce = { type: 'announce' as const, ...(remoteUuid ? { remoteUuid } : {}) }
+    if (withProbe) {
+      // A JSON channel is expected to coerce the probe to `{}`. One that refuses it instead is a JSON channel all the same, and has to hear the announce
+      try {
+        ctx.sendMessage({ ...announce, binaryProbe: createBinaryProbe() }, targetOrigin)
+        return
+      } catch {}
+    }
+    ctx.sendMessage(announce, targetOrigin)
+  }
+
   ctx.protocolEventTarget.addEventListener('message', ({ detail: { message, peer } }) => {
     if (message.type === 'announce') {
+      /* Structured clone negotiation over a WebExtension transport (see `binaryNegotiation`).
+       *
+       * A side that probes echoes the probe only in answer to an announce whose own probe arrived
+       * intact, so a probe that reaches a probing side intact proves BOTH directions: its presence
+       * says ours got there, its bytes say theirs got here. That holds for the answer to a bare
+       * announce and for the answer to a targeted one alike, so both sides reach the same verdict
+       * whichever of them announced first, and when both announce at once.
+       *
+       * A peer on 0.6.16 or older, or one with an explicit `isJson: true`, sends no probe, gets none
+       * back, and both sides stay on JSON. A peer with an explicit `isJson: false` always sends it
+       * and this side joins it. Should the two sides ever disagree, buffers still revive, since
+       * `reviveBuffer` reads both wire shapes; `undefined`, NaN and Infinity are what a side on
+       * structured clone would lose through a JSON channel. */
+      const peerSupportsBinary = isValidBinaryProbe(message.binaryProbe)
+      const replyWithProbe = ctx.shouldAttachBinaryProbe && (peerSupportsBinary || !ctx.canAutoProbeBinary)
       if (!message.remoteUuid) {
-        ctx.sendMessage({ type: 'announce', remoteUuid: message.uuid })
+        sendAnnounce(message.uuid, replyWithProbe)
         return
       }
       if (message.remoteUuid !== ctx.getUuid()) return
       // Already-tracked uuid is the normal handshake-echo (peer re-announcing back after our reply), not a collision
       if (ctx.connectionContexts.has(message.uuid)) return
-      ctx.sendMessage({ type: 'announce', remoteUuid: message.uuid })
+      sendAnnounce(message.uuid, replyWithProbe)
+      // For THIS connection only, and decided before it starts so that its `init` already uses it: one server can hold a structured-clone peer and a JSON peer at once
+      const transport = ctx.canAutoProbeBinary && peerSupportsBinary
+        ? { ...ctx.transport, isJson: false, canTransfer: false } as Transport
+        : ctx.transport
       const eventTarget = ctx.createConnectionEventTarget()
       const connectionContextValues = { ...peer(), abort: () => ctx.abortConnection(message.uuid) }
       let connection: ReturnType<typeof startBidirectionalConnection<TModules>>
@@ -135,7 +180,7 @@ export const init = <TModules extends readonly RevivableModule[]>(
           return
         }
         connection = startBidirectionalConnection<TModules>({
-          transport: ctx.transport,
+          transport,
           value: built,
           remoteUuid: message.uuid,
           eventTarget,
@@ -221,7 +266,7 @@ export const init = <TModules extends readonly RevivableModule[]>(
   let announceTimeout: ReturnType<typeof setTimeout> | undefined
   const announce = () => {
     if (ctx.unregisterSignal?.aborted || ctx.connectionContexts.size > 0) return
-    try { ctx.sendMessage({ type: 'announce' }, '*') } catch {}
+    try { sendAnnounce(undefined, ctx.shouldAttachBinaryProbe, '*') } catch {}
     announceTimeout = setTimeout(announce, announceDelay)
     announceDelay = Math.min(announceDelay * 2, 1_000)
   }

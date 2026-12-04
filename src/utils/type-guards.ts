@@ -3,8 +3,9 @@ import type {
   CustomEmitTransport, CustomReceiveTransport,
   CustomTransport, EmitJsonPlatformTransport,
   EmitTransport, JsonPlatformTransport,
+  NonTransferablePlatformTransport,
   ReceiveJsonPlatformTransport,
-  ReceiveTransport, Transport
+  ReceiveTransport, Transport, WebExtensionTransport
 } from './transport.js'
 import type {
   WebExtOnConnect, WebExtOnMessage, WebExtPort, WebExtRuntime, WebExtSender
@@ -122,6 +123,22 @@ export const isTransferable = (value: unknown): value is Transferable =>
     (globalThis as { WebTransportSendStream?: abstract new (...args: any[]) => unknown }).WebTransportSendStream,
   ])
 
+// Structured clone can't copy these, so they must go on the transfer list - opt-in or not.
+export const isMustTransfer = (value: unknown): value is Transferable =>
+  instanceOfAny(value, [
+    globalThis.MessagePort,
+    globalThis.ReadableStream,
+    globalThis.WritableStream,
+    globalThis.TransformStream,
+    globalThis.OffscreenCanvas,
+    (globalThis as { MediaSourceHandle?: abstract new (...args: any[]) => unknown }).MediaSourceHandle,
+    (globalThis as { MediaStreamTrack?: abstract new (...args: any[]) => unknown }).MediaStreamTrack,
+    (globalThis as { MIDIAccess?: abstract new (...args: any[]) => unknown }).MIDIAccess,
+    (globalThis as { RTCDataChannel?: abstract new (...args: any[]) => unknown }).RTCDataChannel,
+    (globalThis as { WebTransportReceiveStream?: abstract new (...args: any[]) => unknown }).WebTransportReceiveStream,
+    (globalThis as { WebTransportSendStream?: abstract new (...args: any[]) => unknown }).WebTransportSendStream,
+  ])
+
 export type { WebExtRuntime, WebExtPort, WebExtSender, WebExtOnConnect, WebExtOnMessage, WebExtEvent, WebExtGlobal } from './webext-types.js'
 
 export const isWebExtensionRuntime = (value: unknown): value is WebExtRuntime => {
@@ -174,6 +191,15 @@ export const isWindow = (value: unknown): value is Window => {
   }
 }
 
+// Custom transports must be plain objects: Node's worker_threads MessagePort (an EventEmitter) has an inherited `emit` and would otherwise be misclassified
+const isPlainObjectShape = (value: unknown): value is Record<string, unknown> => {
+  if (!value || typeof value !== 'object') return false
+  // a cross-origin window's [[GetPrototypeOf]] returns null, which would pass the proto check
+  if (isWindow(value)) return false
+  const proto = Object.getPrototypeOf(value)
+  return proto === Object.prototype || proto === null
+}
+
 export const isEmitJsonOnlyTransport = (value: unknown): value is EmitJsonPlatformTransport =>
      isWebSocket(value)
   || isWebExtensionPort(value)
@@ -186,11 +212,53 @@ export const isReceiveJsonOnlyTransport = (value: unknown): value is ReceiveJson
   || isWebExtensionOnMessage(value)
   || isWebExtensionRuntime(value)
 
+export const isWebExtensionTransport = (value: unknown): value is WebExtensionTransport =>
+     isWebExtensionPort(value)
+  || isWebExtensionRuntime(value)
+  || isWebExtensionOnConnect(value)
+  || isWebExtensionOnMessage(value)
+
+export const isNonTransferablePlatformTransport = (value: unknown): value is NonTransferablePlatformTransport =>
+     isWebSocket(value)
+  || isWebExtensionTransport(value)
+
+/** Whether a transport serializes with JSON. This is about the WIRE FORMAT only (base64 buffers,
+ *  boxed `undefined`/`NaN`, no Blob); whether it has a transfer list is `canTransferTransport`.
+ *  A bare WebExtension transport answers `true` here even though a connection over it may negotiate
+ *  structured clone at runtime, because JSON is what it falls back to. */
 export type IsJsonOnlyTransport<T extends Transport> = T extends JsonPlatformTransport ? true : false
 export const isJsonOnlyTransport = (value: unknown): value is Extract<Transport, JsonPlatformTransport> =>
      (!!value && typeof value === 'object' && !isWindow(value) && 'isJson' in value && value.isJson === true)
   || isEmitJsonOnlyTransport(value)
   || isReceiveJsonOnlyTransport(value)
+
+// an `any` member would otherwise read as a non-transferable platform transport
+type IsNonTransferablePlatform<T> =
+  0 extends 1 & T ? false
+  : [T] extends [NonTransferablePlatformTransport] ? true
+  : false
+
+/** Whether a transport has a transfer list. `false` for JSON transports, for WebSocket and the
+ *  WebExtension transports, and for a custom transport that says `canTransfer: false` or embeds one
+ *  of those as its `emit` or `receive`. */
+export type CanTransferTransport<T extends Transport> =
+  T extends JsonPlatformTransport ? false
+  : T extends { canTransfer: false } ? false
+  : T extends { emit: infer TEmit } ? IsNonTransferablePlatform<TEmit> extends true ? false : CanTransferReceive<T>
+  : CanTransferReceive<T>
+
+type CanTransferReceive<T> =
+  T extends { receive: infer TReceive }
+    ? IsNonTransferablePlatform<TReceive> extends true ? false : true
+    : true
+
+export const canTransferTransport = (value: unknown): boolean => {
+  if (isJsonOnlyTransport(value)) return false
+  if (!isPlainObjectShape(value)) return true
+  if (value.canTransfer === false) return false
+  return !isNonTransferablePlatformTransport(value.emit)
+    && !isNonTransferablePlatformTransport(value.receive)
+}
 
 export const isEmitTransport = (value: unknown): value is EmitTransport =>
      isWindow(value)
@@ -218,15 +286,6 @@ export const isReceiveTransport = (value: unknown): value is ReceiveTransport =>
 
 export function assertReceiveTransport(transport: Transport): asserts transport is ReceiveTransport {
   if (!isReceiveTransport(transport)) throw new Error('Transport is not receiveable')
-}
-
-// Custom transports must be plain objects: Node's worker_threads MessagePort (an EventEmitter) has an inherited `emit` and would otherwise be misclassified
-const isPlainObjectShape = (value: unknown): value is Record<string, unknown> => {
-  if (!value || typeof value !== 'object') return false
-  // a cross-origin window's [[GetPrototypeOf]] returns null, which would pass the proto check
-  if (isWindow(value)) return false
-  const proto = Object.getPrototypeOf(value)
-  return proto === Object.prototype || proto === null
 }
 
 export const isCustomEmitTransport = (value: unknown): value is CustomEmitTransport => {

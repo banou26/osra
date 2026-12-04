@@ -2,7 +2,9 @@ import type { Transport } from '../../src'
 import type { Message } from '../../src/types'
 import type { MessageContext } from '../../src/utils/transport'
 
-export type TransportName = 'Web' | 'JSON'
+import { makeCloneOnlyLoopback } from './utils'
+
+export type TransportName = 'Web' | 'JSON' | 'CloneOnly'
 
 export type TransportEntry = {
   readonly name: TransportName
@@ -45,6 +47,13 @@ export const transports: readonly TransportEntry[] = [
     factory: jsonLoopback,
     memoryIterations: 2_500,
     // baseline growth sits near 1.25 MB for the heaviest test, so leave headroom
+    memoryThreshold: 1_600_000,
+  },
+  // structured clone with no transfer list: what a structured-clone WebExtension port gives a connection
+  {
+    name: 'CloneOnly',
+    factory: makeCloneOnlyLoopback,
+    memoryIterations: 20_000,
     memoryThreshold: 1_600_000,
   },
 ]

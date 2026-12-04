@@ -80,6 +80,22 @@ type JsonBlobError = Branded<Parameters<typeof expose<
 const jsonBlobMessage: JsonBlobError[typeof ErrorMessage] =
   'Value type is only supported on structured-clone transports, not on JSON transports'
 
+// structured clone with no transfer list: what clones crosses, what can only be moved does not
+declare const cloneOnlyTransport: { isJson: false, canTransfer: false, emit: Worker, receive: Worker }
+expose({ foo: new File([], ''), port: new MessageChannel().port1 }, { transport: cloneOnlyTransport, key: 'no-transfer-1' })
+expose({ pipe: new TransformStream() }, { transport: worker, key: 'transfer-pipe' })
+// @ts-expect-error a TransformStream can only be transferred
+expose({ pipe: new TransformStream() }, { transport: cloneOnlyTransport, key: 'no-transfer-2' })
+type NoTransferPipeError = Branded<Parameters<typeof expose<
+  unknown, DefaultRevivableModules,
+  typeof cloneOnlyTransport,
+  { pipe: TransformStream }
+>>[0]>
+const noTransferPipeMessage: NoTransferPipeError[typeof ErrorMessage] =
+  'Value type can only be transferred, and this transport has no transfer list'
+// @ts-expect-error the JSON message must not be the one resolved on a structured-clone transport
+const noTransferPipeWrong: NoTransferPipeError[typeof ErrorMessage] = 'Value type is only supported on structured-clone transports, not on JSON transports'
+
 type JsonWeakMapError = Branded<Parameters<typeof expose<
   unknown, DefaultRevivableModules,
   typeof jsonTransport,
@@ -88,3 +104,4 @@ type JsonWeakMapError = Branded<Parameters<typeof expose<
 const jsonWeakMapMessage: JsonWeakMapError[typeof ErrorMessage] = 'Value type must resolve to a Capable'
 
 void jsonFileMessage; void jsonFileWrong; void jsonBlobMessage; void jsonWeakMapMessage
+void noTransferPipeMessage; void noTransferPipeWrong

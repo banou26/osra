@@ -16,6 +16,7 @@ const GROUP_TITLES = {
   Content: 'Content',
   RuntimeContent: 'Runtime Transport Content',
   PortDisconnect: 'Port Disconnect',
+  BinaryPort: 'Binary Port',
 } as const
 const GROUPS = Object.keys(GROUP_TITLES)
 
@@ -31,6 +32,8 @@ test.beforeAll(async () => {
 
   context = await chromium.launchPersistentContext('', {
     headless: false,
+    // a newer Chromium than the one this Playwright ships, to run the suite where a port can use structured clone
+    executablePath: process.env.OSRA_EXTENSION_CHROMIUM || undefined,
     args: [
       // headful is required to load an extension, so this launch must not be able to make noise
       '--mute-audio',
@@ -75,6 +78,18 @@ test.beforeAll(async () => {
   })
 })
 
+// Which of the two paths the Binary Port group took is a property of the browser, so the run says it
+test('reports the browser and what its ports serialize with', async () => {
+  const { result } = await cdp.send('Runtime.evaluate', {
+    expression: 'globalThis.tests.BinaryPort.portSerialization()',
+    contextId,
+    awaitPromise: true,
+  })
+  const { product } = await cdp.send('Browser.getVersion')
+  console.log(`[extension] ${product}, runtime.Port serialization: ${result.value}`)
+  if (result.value !== 'clone' && result.value !== 'json') throw new Error(`unexpected port serialization: ${result.value}`)
+})
+
 test.afterAll(async () => {
   await context?.close()
 })
@@ -82,7 +97,7 @@ test.afterAll(async () => {
 for (const [group, title] of Object.entries(GROUP_TITLES)) {
   test.describe(title, () => {
     for (const [key, value] of Object.entries(tests[group] as TestObject)) {
-      if (typeof value !== 'function' || key.startsWith('set')) continue
+      if (typeof value !== 'function' || key.startsWith('set') || key === 'portSerialization') continue
       test(key, async () => {
         const { exceptionDetails } = await cdp.send('Runtime.evaluate', {
           expression: `globalThis.tests.${group}.${key}()`,

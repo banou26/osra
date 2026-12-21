@@ -9,11 +9,17 @@ import type { TypedEventTarget } from '../utils/typed-event-target.js'
 
 import { defaultRevivableModules } from '../revivables/index.js'
 import {
-  isJsonOnlyTransport, isCustomTransport,
+  isCborTransport, isJsonOnlyTransport, isCustomTransport,
   isNonTransferablePlatformTransport, isWebExtensionTransport,
 } from '../utils/type-guards.js'
 
-type TransportFields = { isJson?: boolean, canTransfer?: boolean, emit?: unknown, receive?: unknown }
+type TransportFields = {
+  encoding?: 'cbor'
+  isJson?: boolean
+  canTransfer?: boolean
+  emit?: unknown
+  receive?: unknown
+}
 
 // never read a field off a bare platform transport: a cross-origin window throws on property access
 const transportFields = (transport: Transport): TransportFields =>
@@ -22,7 +28,14 @@ const transportFields = (transport: Transport): TransportFields =>
     : { emit: transport, receive: transport }
 
 export const normalizeTransport = (transport: Transport): Transport => {
-  const { emit, receive, isJson: explicitIsJson, canTransfer: explicitCanTransfer } = transportFields(transport)
+  const { encoding, emit, receive, isJson: explicitIsJson, canTransfer: explicitCanTransfer } = transportFields(transport)
+  if (encoding === 'cbor') {
+    return {
+      encoding: 'cbor',
+      ...(emit !== undefined ? { emit } : {}),
+      ...(receive !== undefined ? { receive } : {}),
+    } as Transport
+  }
   // probe the embedded platform transports, not the wrapper: a custom { emit: webSocket } is JSON-only even though the wrapper is not
   const isJson =
     explicitIsJson
@@ -68,6 +81,9 @@ export const withBinaryNoTransfer = (transport: Transport): Transport => {
  *
  *  An explicit `isJson` is never overridden, and a WebSocket is never probed. */
 export const binaryNegotiation = (raw: Transport, normalized: Transport) => {
+  if (isCborTransport(raw) || isCborTransport(normalized)) {
+    return { canAutoProbeBinary: false, shouldAttachBinaryProbe: false }
+  }
   const { emit, receive, isJson: explicitIsJson } = transportFields(raw)
   const isWebExtension = isWebExtensionTransport(emit) || isWebExtensionTransport(receive)
   const canAutoProbeBinary = isWebExtension && explicitIsJson === undefined

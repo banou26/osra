@@ -1,6 +1,6 @@
 import type { ConnectionMessage } from './connections/index.js'
 import type { TypedEventTarget } from './utils/typed-event-target.js'
-import type { CanTransferTransport, IsJsonOnlyTransport } from './utils/type-guards.js'
+import type { CanTransferTransport, IsCborTransport, IsJsonOnlyTransport } from './utils/type-guards.js'
 import type {
   DefaultRevivableModules, RevivableModule,
   InferMessages, InferRevivables, RevivableContext
@@ -67,9 +67,11 @@ export type StructurableTransferable =
 type CapableBase<Ctx extends RevivableContext> =
   IsJsonOnlyTransport<Ctx['transport']> extends true
     ? Jsonable | undefined | void
-    : CanTransferTransport<Ctx['transport']> extends false
-      ? Structurable | ClonableTransferable
-      : StructurableTransferable
+    : IsCborTransport<Ctx['transport']> extends true
+      ? Jsonable | undefined | void
+      : CanTransferTransport<Ctx['transport']> extends false
+        ? Structurable | ClonableTransferable
+        : StructurableTransferable
 
 /** The transferables structured clone can also copy, besides the ones `Structurable` already
  *  names: VideoFrame and AudioData. Picked out by shape, because naming them would put types an

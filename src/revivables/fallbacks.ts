@@ -1,7 +1,7 @@
 import type { BoxBase as BoxBaseType, RevivableContext } from './utils.js'
 
 import { BoxBase } from './utils.js'
-import { canTransferTransport, instanceOfAny, isJsonOnlyTransport, isMustTransfer } from '../utils/type-guards.js'
+import { canTransferTransport, instanceOfAny, isCborTransport, isJsonOnlyTransport, isMustTransfer } from '../utils/type-guards.js'
 
 type AnyCtor = abstract new (...args: any[]) => unknown
 
@@ -56,7 +56,7 @@ export const clonable = {
   isType: isClonable,
   // `revive` is never reached - `box` returns the raw value so isRevivableBox is false
   box: (value: Clonable, context: RevivableContext<any>): Clonable => {
-    if (isJsonOnlyTransport(context.transport)) {
+    if (isJsonOnlyTransport(context.transport) || isCborTransport(context.transport)) {
       const name = value.constructor?.name || 'Clonable'
       throw new TypeError(`osra: ${name} is only supported on structured-clone transports`)
     }
@@ -99,7 +99,7 @@ export const transferable = {
   isType: isTransferable,
   box: (value: Transferable, context: RevivableContext<any>): Transferable => {
     const name = value.constructor?.name || 'Transferable'
-    if (isJsonOnlyTransport(context.transport)) {
+    if (isJsonOnlyTransport(context.transport) || isCborTransport(context.transport)) {
       throw new TypeError(`osra: ${name} is only supported on structured-clone transports`)
     }
     // ImageBitmap, VideoFrame and AudioData can also be cloned, so those still cross without a transfer list
@@ -123,7 +123,7 @@ export const blob = {
   objectsOnly: true,
   isType: isBlob,
   box: (value: Blob, context: RevivableContext<any>): Blob => {
-    if (isJsonOnlyTransport(context.transport)) {
+    if (isJsonOnlyTransport(context.transport) || isCborTransport(context.transport)) {
       throw new TypeError('osra: Blob is only supported on structured-clone transports, send an ArrayBuffer or Uint8Array instead')
     }
     return value

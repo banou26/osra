@@ -1,6 +1,6 @@
 import type { Message } from '../types.js'
 import type {
-  CustomEmitTransport, CustomReceiveTransport,
+  CborTransport, CustomEmitTransport, CustomReceiveTransport,
   CustomTransport, EmitJsonPlatformTransport,
   EmitTransport, JsonPlatformTransport,
   NonTransferablePlatformTransport,
@@ -232,13 +232,34 @@ type IsJsonOnlyReceive<T> =
     ? IsJsonPlatform<TReceive> extends true ? true : false
     : false
 
+const isCborEndpoint = (value: unknown): value is WebSocket | ((...args: any[]) => unknown) =>
+  typeof value === 'function' || isWebSocket(value)
+
+export type IsCborTransport<T extends Transport> =
+  0 extends 1 & T ? false
+  : T extends { encoding: 'cbor' } ? true
+  : false
+
+export const isCborTransport = (value: unknown): value is CborTransport => {
+  if (!isPlainObjectShape(value) || value.encoding !== 'cbor') return false
+  if (value.isJson !== undefined || value.canTransfer !== undefined) return false
+  const hasEmit = 'emit' in value && value.emit !== undefined
+  const hasReceive = 'receive' in value && value.receive !== undefined
+  if (!hasEmit && !hasReceive) return false
+  if (hasEmit && !isCborEndpoint(value.emit)) return false
+  if (hasReceive && !isCborEndpoint(value.receive)) return false
+  return true
+}
+
 /** Whether a transport serializes with JSON. This is about the WIRE FORMAT only (base64 buffers,
  *  boxed `undefined`/`NaN`, no Blob); whether it has a transfer list is `canTransferTransport`.
+ *  CBOR transports use `encoding: 'cbor'` and return `false` here even when wrapping a WebSocket.
  *  A bare WebExtension transport (or a custom wrapper around one with no `isJson` flag) answers
  *  `true` here even though a connection over it may negotiate structured clone at runtime, because
  *  JSON is what it falls back to. */
 export type IsJsonOnlyTransport<T extends Transport> =
-  T extends JsonPlatformTransport ? true
+  IsCborTransport<T> extends true ? false
+  : T extends JsonPlatformTransport ? true
   : T extends { isJson: false } ? false
   : T extends { emit: infer TEmit }
     ? IsJsonPlatform<TEmit> extends true ? true : IsJsonOnlyReceive<T>
@@ -247,6 +268,7 @@ export type IsJsonOnlyTransport<T extends Transport> =
 export const isJsonOnlyTransport = (value: unknown): value is Extract<Transport, JsonPlatformTransport> => {
   if (isEmitJsonOnlyTransport(value) || isReceiveJsonOnlyTransport(value)) return true
   if (!isPlainObjectShape(value)) return false
+  if (value.encoding === 'cbor') return false
   if (value.isJson === true) return true
   if (value.isJson === false) return false
   return isEmitJsonOnlyTransport(value.emit)
@@ -261,11 +283,12 @@ type IsNonTransferablePlatform<T> =
   : [T] extends [NonTransferablePlatformTransport] ? true
   : false
 
-/** Whether a transport has a transfer list. `false` for JSON transports, for WebSocket and the
- *  WebExtension transports, and for a custom transport that says `canTransfer: false` or embeds one
- *  of those as its `emit` or `receive`. */
+/** Whether a transport has a transfer list. `false` for CBOR transports, for JSON transports,
+ *  for WebSocket and the WebExtension transports, and for a custom transport that says
+ *  `canTransfer: false` or embeds one of those as its `emit` or `receive`. */
 export type CanTransferTransport<T extends Transport> =
-  T extends JsonPlatformTransport ? false
+  IsCborTransport<T> extends true ? false
+  : T extends JsonPlatformTransport ? false
   : T extends { canTransfer: false } ? false
   : T extends { emit: infer TEmit } ? IsNonTransferablePlatform<TEmit> extends true ? false : CanTransferReceive<T>
   : CanTransferReceive<T>
@@ -278,6 +301,7 @@ type CanTransferReceive<T> =
 export const canTransferTransport = (value: unknown): boolean => {
   if (isJsonOnlyTransport(value)) return false
   if (!isPlainObjectShape(value)) return true
+  if (value.encoding === 'cbor') return false
   if (value.canTransfer === false) return false
   return !isNonTransferablePlatformTransport(value.emit)
     && !isNonTransferablePlatformTransport(value.receive)
@@ -314,12 +338,22 @@ export function assertReceiveTransport(transport: Transport): asserts transport 
 export const isCustomEmitTransport = (value: unknown): value is CustomEmitTransport => {
   if (!isPlainObjectShape(value)) return false
   if (!('emit' in value)) return false
+  if (value.encoding === 'cbor') {
+    return value.isJson === undefined
+      && value.canTransfer === undefined
+      && isCborEndpoint(value.emit)
+  }
   return isEmitTransport(value.emit) || typeof value.emit === 'function'
 }
 
 export const isCustomReceiveTransport = (value: unknown): value is CustomReceiveTransport => {
   if (!isPlainObjectShape(value)) return false
   if (!('receive' in value)) return false
+  if (value.encoding === 'cbor') {
+    return value.isJson === undefined
+      && value.canTransfer === undefined
+      && isCborEndpoint(value.receive)
+  }
   return isReceiveTransport(value.receive) || typeof value.receive === 'function'
 }
 

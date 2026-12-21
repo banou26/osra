@@ -126,7 +126,7 @@ export const startConnections = <
   const canTransfer = canTransferTransport(transport)
 
   const sendEnvelope = (message: MessageVariant, targetOrigin: string = origin) => {
-    const envelope = { [OSRA_KEY]: key, name, uuid, ...message }
+    const envelope = { [OSRA_KEY]: key, ...(name !== undefined ? { name } : {}), uuid, ...message }
     const transferables = canTransfer ? getTransferableObjects(envelope) : []
     sendOsraMessage(transport, envelope, targetOrigin, transferables)
     // after the post, not before: a local end whose peer was just handed over may close now

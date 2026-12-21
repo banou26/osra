@@ -4,9 +4,10 @@ import type {
   WebExtPort, WebExtRuntime, WebExtSender
 } from './webext-types.js'
 
+import { decodeCbor, encodeCbor } from './cbor.js'
 import { OSRA_DEFAULT_KEY, OSRA_KEY } from '../types.js'
 import {
-  isOsraMessage, isCustomTransport,
+  isCborTransport, isOsraMessage, isCustomTransport,
   isWebExtensionOnConnect, isWebExtensionOnMessage,
   isWebExtensionPort, isWebExtensionRuntime, isWebSocket, isWindow, isSharedWorker
 } from './type-guards.js'
@@ -40,27 +41,51 @@ export type MessageContext = {
 export type ReceiveHandler = (listener: (event: Message, messageContext: MessageContext) => void) => void | (() => void)
 export type EmitHandler = (message: Message, transferables?: Transferable[]) => void
 
+export type CborEmitHandler = (bytes: Uint8Array) => void
+export type CborReceiveHandler = (
+  listener: (bytes: Uint8Array | ArrayBuffer, messageContext?: MessageContext) => void
+) => void | (() => void)
+
 type CustomReceive = ReceivePlatformTransport | ReceiveHandler
 type CustomEmit = EmitPlatformTransport | EmitHandler
 
-export type CustomTransport =
-  {
-    /** `true` when the channel serializes with JSON, so binary crosses as base64 and non-JSON values
-     *  are boxed. Defaults to what the embedded platform transports imply (a WebSocket or a
-     *  WebExtension port is JSON), otherwise `false`: structured clone. */
-    isJson?: boolean
-    /** `false` when the channel has no transfer list (`postMessage(message, transfer)`), as on a
-     *  BroadcastChannel or a structured-clone WebExtension port. MessagePorts, functions and streams
-     *  are then multiplexed over the channel itself instead of being transferred, and `transfer()`
-     *  copies. Independent of `isJson`, except that a JSON channel never transfers. Defaults to
-     *  `true` unless `isJson` is true or an embedded platform transport cannot transfer. */
-    canTransfer?: boolean
-  }
+export type CborTransport =
+  & {
+      /** Encode envelopes as CBOR binary frames so `ArrayBuffer` and `TypedArray` values cross
+       *  at ~1x wire size without base64. Byte channels pass `Uint8Array`/`ArrayBuffer` handlers;
+       *  binary WebSockets opt in via `{ encoding: 'cbor', emit: ws, receive: ws }`. */
+      encoding: 'cbor'
+      isJson?: never
+      canTransfer?: never
+    }
   & (
-    | { receive: CustomReceive, emit: CustomEmit }
-    | { receive: CustomReceive }
-    | { emit: CustomEmit }
+    | { receive: WebSocket | CborReceiveHandler, emit: WebSocket | CborEmitHandler }
+    | { receive: WebSocket | CborReceiveHandler }
+    | { emit: WebSocket | CborEmitHandler }
   )
+
+export type CustomTransport =
+  | (
+      {
+        encoding?: never
+        /** `true` when the channel serializes with JSON, so binary crosses as base64 and non-JSON values
+         *  are boxed. Defaults to what the embedded platform transports imply (a WebSocket or a
+         *  WebExtension port is JSON), otherwise `false`: structured clone. */
+        isJson?: boolean
+        /** `false` when the channel has no transfer list (`postMessage(message, transfer)`), as on a
+         *  BroadcastChannel or a structured-clone WebExtension port. MessagePorts, functions and streams
+         *  are then multiplexed over the channel itself instead of being transferred, and `transfer()`
+         *  copies. Independent of `isJson`, except that a JSON channel never transfers. Defaults to
+         *  `true` unless `isJson` is true or an embedded platform transport cannot transfer. */
+        canTransfer?: boolean
+      }
+      & (
+        | { receive: CustomReceive, emit: CustomEmit }
+        | { receive: CustomReceive }
+        | { emit: CustomEmit }
+      )
+    )
+  | CborTransport
 
 export type CustomEmitTransport = Extract<CustomTransport, { emit: any }>
 export type CustomReceiveTransport = Extract<CustomTransport, { receive: any }>
@@ -150,6 +175,87 @@ const onAbort = (signal: AbortSignal | undefined, fn: () => void) => {
   signal.addEventListener('abort', fn, { once: true })
 }
 
+const toCborBytes = (data: unknown): Uint8Array | null => {
+  if (data instanceof Uint8Array) return data
+  if (
+    data instanceof ArrayBuffer
+    || (typeof data === 'object' && data !== null && Object.prototype.toString.call(data) === '[object ArrayBuffer]')
+  ) {
+    return new Uint8Array(data as ArrayBuffer)
+  }
+  if (ArrayBuffer.isView(data)) return new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+  return null
+}
+
+const registerCborMessageListener = (
+  { listener, transport, remoteName, key, unregisterSignal }:
+  {
+    listener: (message: Message, messageContext: MessageContext) => void
+    transport: CborTransport
+    remoteName?: string
+    key: string
+    unregisterSignal?: AbortSignal
+  }
+): void => {
+  if (!('receive' in transport) || transport.receive === undefined) return
+  const receiveTransport = transport.receive
+
+  const deliver = (bytes: Uint8Array, messageContext: MessageContext): void => {
+    if (unregisterSignal?.aborted) return
+    let data: unknown
+    try { data = decodeCbor(bytes) } catch { return }
+    if (!checkOsraMessageKey(data, key)) return
+    if (remoteName && data.name !== remoteName) return
+    listener(data, messageContext)
+  }
+
+  if (typeof receiveTransport === 'function') {
+    const unregister = receiveTransport((rawBytes, ctx = {}) => {
+      const bytes = toCborBytes(rawBytes)
+      if (!bytes) return
+      deliver(bytes, ctx)
+    })
+    if (typeof unregister === 'function') onAbort(unregisterSignal, unregister)
+    return
+  }
+
+  if (isWebSocket(receiveTransport)) {
+    // Keep ws.binaryType untouched and preserve FIFO order if Blob reads settle asynchronously.
+    let pending: Promise<void> | undefined
+    let pendingCount = 0
+    const wsListener = (event: MessageEvent) => {
+      if (unregisterSignal?.aborted) return
+      const bytes = toCborBytes(event.data)
+      if (bytes) {
+        const ctx: MessageContext = { receiveTransport, source: event.source, origin: event.origin }
+        if (pendingCount === 0) {
+          deliver(bytes, ctx)
+        } else {
+          pendingCount++
+          pending = pending!.then(() => deliver(bytes, ctx)).finally(() => {
+            if (--pendingCount === 0) pending = undefined
+          })
+        }
+        return
+      }
+      if (typeof Blob !== 'undefined' && event.data instanceof Blob) {
+        const reading = event.data.arrayBuffer()
+        const prev = pending ?? Promise.resolve()
+        const ctx: MessageContext = { receiveTransport, source: event.source, origin: event.origin }
+        pendingCount++
+        pending = Promise.all([prev, reading]).then(
+          ([, buffer]) => deliver(new Uint8Array(buffer), ctx),
+          () => {},
+        ).finally(() => {
+          if (--pendingCount === 0) pending = undefined
+        })
+      }
+    }
+    receiveTransport.addEventListener('message', wsListener as EventListener)
+    onAbort(unregisterSignal, () => receiveTransport.removeEventListener('message', wsListener as EventListener))
+  }
+}
+
 export const registerOsraMessageListener = (
   { listener, transport, remoteName, key = OSRA_DEFAULT_KEY, origin = '*', unregisterSignal }:
   {
@@ -163,8 +269,14 @@ export const registerOsraMessageListener = (
 ) => {
   if (unregisterSignal?.aborted) return
 
-  const receiveTransport: Extract<CustomTransport, { receive: any }>['receive'] =
+  if (isCborTransport(transport)) {
+    registerCborMessageListener({ listener, transport, remoteName, key, unregisterSignal })
+    return
+  }
+
+  const receiveTransport = (
     isCustomTransport(transport) ? transport.receive : transport
+  ) as CustomReceive
 
   if (typeof receiveTransport === 'function') {
     const unregister = receiveTransport((message, ctx) => {
@@ -246,8 +358,27 @@ export const sendOsraMessage = (
   origin = '*',
   transferables: Transferable[] = []
 ) => {
-  const emitTransport: Extract<EmitTransport, { emit: any }>['emit'] =
+  if (isCborTransport(transport)) {
+    if (!('emit' in transport) || transport.emit === undefined) return
+    const payload = encodeCbor(message)
+    if (typeof transport.emit === 'function') {
+      transport.emit(payload)
+    } else if (isWebSocket(transport.emit)) {
+      const ws = transport.emit
+      if (ws.readyState === WebSocket.CONNECTING) {
+        ws.addEventListener('open', () => {
+          if (ws.readyState === WebSocket.OPEN) ws.send(payload)
+        }, { once: true })
+      } else {
+        ws.send(payload)
+      }
+    }
+    return
+  }
+
+  const emitTransport = (
     isCustomTransport(transport) ? transport.emit : transport
+  ) as CustomEmit
 
   if (typeof emitTransport === 'function') {
     emitTransport(message, transferables)

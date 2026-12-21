@@ -3,7 +3,7 @@ import type { DefaultRevivableModules, RevivableContext } from './revivables/ind
 import type { RevivableModule } from './revivables/index.js'
 import type { Connected, Contextual, Exposed, StartConnectionsOptions } from './connections/utils.js'
 import type { Context, Transport } from './utils/transport.js'
-import type { CanTransferTransport, IsJsonOnlyTransport } from './utils/type-guards.js'
+import type { CanTransferTransport, IsCborTransport, IsJsonOnlyTransport } from './utils/type-guards.js'
 import type {
   BadFieldValue, BadFieldPath, BadFieldParent,
   ErrorMessage, BadValue, Path, ParentObject
@@ -41,11 +41,15 @@ type CapableCheckMessage<
     ? [T] extends [Capable<TModules, RevivableContext>]
       ? 'Value type is only supported on structured-clone transports, not on JSON transports'
       : 'Value type must resolve to a Capable'
-    : CanTransferTransport<Ctx['transport']> extends false
+    : IsCborTransport<Ctx['transport']> extends true
       ? [T] extends [Capable<TModules, RevivableContext>]
-        ? 'Value type can only be transferred, and this transport has no transfer list'
+        ? 'Value type is only supported on structured-clone transports, not on CBOR transports'
         : 'Value type must resolve to a Capable'
-      : 'Value type must resolve to a Capable'
+      : CanTransferTransport<Ctx['transport']> extends false
+        ? [T] extends [Capable<TModules, RevivableContext>]
+          ? 'Value type can only be transferred, and this transport has no transfer list'
+          : 'Value type must resolve to a Capable'
+        : 'Value type must resolve to a Capable'
 
 type CapableCheck<
   T,

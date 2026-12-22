@@ -114,6 +114,9 @@ export const revive = <T extends BoxedFunction, T2 extends RevivableContext>(
         return
       }
 
+      // Before the channel for the answer opens: arguments that cannot cross throw here, and nothing would ever close it
+      const boxedArgs = boxMessage(args, context)
+
       const { port1: returnLocal, port2: returnRemote } = new EventChannel<Capable, Capable>()
       inFlightReturnPorts.add(returnLocal)
 
@@ -137,8 +140,7 @@ export const revive = <T extends BoxedFunction, T2 extends RevivableContext>(
       }, { once: true })
       returnLocal.start()
 
-      const callContext = boxMessage([returnRemote, args] as unknown as Capable, context)
-      postPreBoxed(port, callContext as Capable)
+      postPreBoxed(port, [boxMessage(returnRemote as unknown as Capable, context), boxedArgs] as unknown as Capable)
     })) as T[UnderlyingType]
 }
 

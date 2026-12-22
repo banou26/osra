@@ -1,5 +1,5 @@
 import type { Transport } from '../../src'
-import type { RevivableContext, RevivableModule } from '../../src/index'
+import type { DefaultRevivableModules, RevivableContext, RevivableModule } from '../../src/index'
 
 import { expect } from 'chai'
 
@@ -76,6 +76,54 @@ export const userPointDefaultsStillWork = async (transport: Transport) => {
   const result = await test()
   expect(result).to.be.instanceOf(Date)
   expect(result.toISOString()).to.equal('2026-04-08T00:00:00.000Z')
+}
+
+/** osra offers a plain object or array only to the default modules that can claim one. A module of the
+ *  user's own has to be asked all the same, wherever it sits in the list. */
+type Celsius = { celsius: number } | [unit: 'celsius', degrees: number]
+const celsiusModule = {
+  type: 'celsius' as const,
+  isType: (value: unknown): value is Celsius =>
+    Array.isArray(value) ? value[0] === 'celsius' : typeof value === 'object' && value !== null && 'celsius' in value,
+  box: (value: Celsius, _context: RevivableContext) => ({
+    ...BoxBase,
+    type: 'celsius' as const,
+    degrees: Array.isArray(value) ? value[1] : value.celsius,
+  }),
+  revive: (value: { degrees: number }, _context: RevivableContext) => ({ celsius: -value.degrees }),
+} as const satisfies RevivableModule
+
+export const userModuleClaimsPlainObjectsAndArrays = async (transport: Transport) => {
+  const value = { read: async (input: Celsius) => 'celsius' in input && input.celsius }
+  const lists: Record<string, (defaults: DefaultRevivableModules) => readonly RevivableModule[]> = {
+    first: defaults => [celsiusModule, ...defaults],
+    last: defaults => [...defaults, celsiusModule],
+    'added in place': defaults => {
+      const list = defaults as unknown as RevivableModule[]
+      list.push(celsiusModule)
+      return list
+    },
+  }
+  for (const [key, revivableModules] of Object.entries(lists)) {
+    expose(value, { transport, key, revivableModules })
+    const remote = await expose<typeof value, readonly RevivableModule[]>({}, { transport, key, revivableModules })
+    expect(await remote.read({ celsius: 20 }), `an object, module ${key}`).to.equal(-20)
+    expect(await remote.read(['celsius', 30]), `an array, module ${key}`).to.equal(-30)
+  }
+}
+
+/** The port that a call's answer comes back on goes through a module put in place of osra's own, as any port does. */
+export const userModuleReplacesMessagePort = async (transport: Transport) => {
+  const value = { add: async (a: number, b: number) => a + b }
+  const revivableModules = (defaults: DefaultRevivableModules): readonly RevivableModule[] =>
+    defaults.map((module): RevivableModule => module.type !== 'messagePort' ? module : {
+      ...module,
+      box: (port: MessagePort, context: RevivableContext) => ({ ...BoxBase, type: module.type, wrapped: module.box(port, context) }),
+      revive: ({ wrapped }: { wrapped: Parameters<typeof module.revive>[0] }, context: RevivableContext) => module.revive(wrapped, context),
+    })
+  expose(value, { transport, revivableModules })
+  const remote = await expose<typeof value, readonly RevivableModule[]>({}, { transport, revivableModules })
+  expect(await remote.add(1, 2)).to.equal(3)
 }
 
 /** The function module boxes a call payload eagerly, and the port it posts on must not walk the very

@@ -141,6 +141,38 @@ export const init = <TModules extends readonly RevivableModule[]>(
     ctx.sendMessage(announce, targetOrigin)
   }
 
+  const connect = (remoteUuid: Uuid, transport: Transport, peer: Context) => {
+    const eventTarget = ctx.createConnectionEventTarget()
+    const context = { ...peer, abort: () => ctx.abortConnection(remoteUuid) }
+    let connection: ReturnType<typeof startBidirectionalConnection<TModules>>
+    try {
+      // Built BEFORE the connection starts, because starting it sends our value: a factory that calls ctx.abort() has to be observable before the value goes out
+      const value = ctx.valueFor(context)
+      if (ctx.claimPendingAbort(remoteUuid)) {
+        ctx.sendMessage({ type: 'close', remoteUuid })
+        return
+      }
+      connection = startBidirectionalConnection<TModules>({
+        transport,
+        value,
+        remoteUuid,
+        eventTarget,
+        send: (m) => ctx.sendMessage(m as MessageVariant),
+        revivableModules: ctx.revivableModules
+      })
+    } catch (error) {
+      // Surface it locally instead of swallowing it inside EventTarget dispatch, AND tell the peer, or its own expose() waits on a handshake that will never come
+      ctx.sendMessage({ type: 'close', remoteUuid })
+      ctx.rejectRemoteValue(error)
+      return
+    }
+    ctx.connectionContexts.set(remoteUuid, { type: 'bidirectional', eventTarget, connection })
+    connection.remoteValue.then(
+      (remoteValue) => ctx.addConnection(context, remoteValue),
+      (error) => ctx.rejectRemoteValue(error),
+    )
+  }
+
   ctx.protocolEventTarget.addEventListener('message', ({ detail: { message, peer } }) => {
     if (message.type === 'announce') {
       /* Structured clone negotiation over a WebExtension transport (see `binaryNegotiation`).
@@ -170,40 +202,7 @@ export const init = <TModules extends readonly RevivableModule[]>(
       const transport = ctx.canAutoProbeBinary && peerSupportsBinary
         ? withBinaryNoTransfer(ctx.transport)
         : ctx.transport
-      const eventTarget = ctx.createConnectionEventTarget()
-      const connectionContextValues = { ...peer(), abort: () => ctx.abortConnection(message.uuid) }
-      let connection: ReturnType<typeof startBidirectionalConnection<TModules>>
-      try {
-        // Built BEFORE the connection starts, because starting it sends our value: a factory that calls ctx.abort() has to be observable before the value goes out
-        const built = ctx.valueFor(connectionContextValues)
-        if (ctx.claimPendingAbort(message.uuid)) {
-          ctx.sendMessage({ type: 'close', remoteUuid: message.uuid })
-          return
-        }
-        connection = startBidirectionalConnection<TModules>({
-          transport,
-          value: built,
-          remoteUuid: message.uuid,
-          eventTarget,
-          send: (m) => ctx.sendMessage(m as MessageVariant),
-          revivableModules: ctx.revivableModules
-        })
-      } catch (error) {
-        // Surface it locally instead of swallowing it inside EventTarget dispatch, AND tell the peer, or its own expose() waits on a handshake that will never come
-        ctx.sendMessage({ type: 'close', remoteUuid: message.uuid })
-        ctx.rejectRemoteValue(error)
-        return
-      }
-      const connectionContext = {
-        type: 'bidirectional',
-        eventTarget,
-        connection,
-      } satisfies ConnectionContext<TModules>
-      ctx.connectionContexts.set(message.uuid, connectionContext)
-      connectionContext.connection.remoteValue.then(
-        (remoteValue) => ctx.addConnection(connectionContextValues, remoteValue),
-        (error) => ctx.rejectRemoteValue(error),
-      )
+      connect(message.uuid, transport, peer())
       return
     }
     if (message.type === 'close') {
@@ -225,40 +224,7 @@ export const init = <TModules extends readonly RevivableModule[]>(
   })
 
   if (ctx.presetRemoteUuid !== undefined) {
-    const presetRemoteUuid = ctx.presetRemoteUuid
-    const eventTarget = ctx.createConnectionEventTarget()
-    let connection: ReturnType<typeof startBidirectionalConnection<TModules>>
-    let presetContextValues: Context
-    try {
-      presetContextValues = { abort: () => ctx.abortConnection(presetRemoteUuid) }
-      const built = ctx.valueFor(presetContextValues)
-      if (ctx.claimPendingAbort(presetRemoteUuid)) {
-        ctx.sendMessage({ type: 'close', remoteUuid: presetRemoteUuid })
-        return
-      }
-      connection = startBidirectionalConnection<TModules>({
-        transport: ctx.transport,
-        value: built,
-        remoteUuid: ctx.presetRemoteUuid,
-        eventTarget,
-        send: (m) => ctx.sendMessage(m as MessageVariant),
-        revivableModules: ctx.revivableModules
-      })
-    } catch (error) {
-      ctx.sendMessage({ type: 'close', remoteUuid: presetRemoteUuid })
-      ctx.rejectRemoteValue(error)
-      return
-    }
-    const connectionContext = {
-      type: 'bidirectional',
-      eventTarget,
-      connection,
-    } satisfies ConnectionContext<TModules>
-    ctx.connectionContexts.set(ctx.presetRemoteUuid, connectionContext)
-    connectionContext.connection.remoteValue.then(
-      (remoteValue) => ctx.addConnection(presetContextValues, remoteValue),
-      (error) => ctx.rejectRemoteValue(error),
-    )
+    connect(ctx.presetRemoteUuid, ctx.transport, {})
     return
   }
 

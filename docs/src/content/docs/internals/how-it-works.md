@@ -67,7 +67,8 @@ Reviving is the same walk in reverse, matching modules by that `type` string.
 Module order decides who wins.\
 `eventTarget` sits last because `MessagePort`, `AbortSignal` and `Window` all extend `EventTarget` and need first pick, and the catch-all that turns unclonable values into `{}` sits after everything else, probing with `structuredClone` before giving up.
 
-Most of a large payload is primitive leaves, and a module that declares `objectsOnly` is skipped for those, so a string or a number is only offered to the four modules that can actually claim one.
+Most of a large payload is primitive leaves, and a module that declares `objectsOnly` is skipped for those, so a string or a number is only offered to the four modules that can actually claim one.\
+A plain object or an array is only offered to `transfer`, `identity`, `asyncIterator` and any module of your own, since the other defaults never claim one.
 
 Cycles are caught by tracking the current path, not everything seen, so an object at two sibling positions is fine and only a true ancestor revisit throws.
 

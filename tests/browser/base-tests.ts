@@ -1184,6 +1184,10 @@ export const userCircularThrows = async (transport: Transport) => {
   const cyclic: Record<string, unknown> = {}
   cyclic.self = cyclic
   await expect(remote.echo(cyclic as never)).to.eventually.be.rejectedWith(TypeError, /circular/)
+
+  const farCycle: Record<string, unknown> = {}
+  farCycle.list = [{ back: farCycle }]
+  await expect(remote.echo(farCycle as never)).to.eventually.be.rejectedWith(TypeError, /circular/)
 }
 
 export const userErrorSubclasses = async (transport: Transport) => {

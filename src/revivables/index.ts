@@ -117,8 +117,8 @@ const descend = <TOut>(value: unknown, transform: (v: Capable) => unknown): TOut
   return value as TOut
 }
 
-// Revive is fully synchronous, so a module-global set with balanced enter/exit is safe; tracking the *path* (not all visited values) keeps sibling aliasing working.
-const revivePath = new WeakSet<object>()
+// Revive is fully synchronous, so a module-global stack with balanced enter/exit is safe; tracking the *path* (not all visited values) keeps sibling aliasing working.
+const revivePath: object[] = []
 
 // Marks boxes osra's own modules returned, so they pass through a later walk untouched (boxing a field
 // twice stays safe) while any other object shaped like a box is quoted and arrives as it was sent. A
@@ -133,16 +133,27 @@ const markProduced = (box: object): void => {
 const isTrackable = (value: unknown): value is object =>
   value !== null && (typeof value === 'object' || typeof value === 'function')
 
-/** The modules that can claim a primitive, cached per module list. The list is built once per
- *  connection, so this is one filter per connection rather than one per leaf. */
-const primitiveModules = new WeakMap<readonly RevivableModule[], readonly RevivableModule[]>()
+/** The default modules that can claim a plain object or array. The others test for a class or a
+ *  primitive. `plainContainersReachEveryModuleThatClaimsThem` fails when this list misses one. */
+const PLAIN_CLAIMERS: readonly RevivableModule[] = [transfer, identity, asyncIterator]
+const DEFAULTS: readonly RevivableModule[] = defaultRevivableModules
 
-const modulesForPrimitives = (modules: readonly RevivableModule[]): readonly RevivableModule[] => {
-  const cached = primitiveModules.get(modules)
-  if (cached) return cached
-  const subset = modules.filter(module => !module.objectsOnly)
-  primitiveModules.set(modules, subset)
-  return subset
+/** The modules worth asking about a primitive, and about a plain object or array, which together are
+ *  most of a message. Filtered once per module list, so once per connection. A module that is not one
+ *  of osra's own is always asked about plain objects and arrays. */
+const shortLists = new WeakMap<readonly RevivableModule[], Record<'primitive' | 'plain', readonly RevivableModule[]>>()
+
+const candidatesFor = (value: unknown, modules: readonly RevivableModule[]): readonly RevivableModule[] => {
+  let lists = shortLists.get(modules)
+  if (!lists) {
+    lists = {
+      primitive: modules.filter(module => !module.objectsOnly),
+      plain: modules.filter(module => PLAIN_CLAIMERS.includes(module) || !DEFAULTS.includes(module)),
+    }
+    shortLists.set(modules, lists)
+  }
+  if (!isTrackable(value)) return lists.primitive
+  return Array.isArray(value) || isPlainObject(value) ? lists.plain : modules
 }
 
 const quoteBoxObject = <
@@ -173,11 +184,7 @@ const boxDispatch = <
   skipType?: string,
 ): DeepReplaceWithBox<T, TModules[number]> => {
   type ReturnCastType = DeepReplaceWithBox<T, TModules[number]>
-  // A primitive leaf cannot be claimed by a module that only handles objects, and a payload is mostly
-  // primitive leaves, so those walk a four-entry list instead of the whole one.
-  const primitiveLeaf = value === null || (typeof value !== 'object' && typeof value !== 'function')
-  const candidates = primitiveLeaf ? modulesForPrimitives(context.revivableModules) : context.revivableModules
-  const handledByModule = candidates.find(
+  const handledByModule = candidatesFor(value, context.revivableModules).find(
     module => module.type !== skipType && module.isType(value)
   )
   if (handledByModule) {
@@ -201,22 +208,21 @@ export const recursiveBox = <
   type ReturnCastType = DeepReplaceWithBox<T, TModules[number]>
   const walk = currentWalk()
   if (!walk) return boxMessage(value, context) as ReturnCastType
+  // A primitive is never a box and never part of a cycle
+  if (!isTrackable(value)) return boxDispatch(value, context)
   const revivableBox = isRevivableBox(value)
   if (revivableBox && !walk.quoteAll && Object.hasOwn(value, PRODUCED_BOX)) return value as ReturnCastType
   const quote = revivableBox || isQuotedBox(value)
-  const track = isTrackable(value)
-  if (track) {
-    if (walk.path.has(value)) {
-      throw new TypeError('osra: cannot serialize a circular structure - break the cycle or send the container by reference')
-    }
-    walk.path.add(value)
+  if (walk.path.includes(value)) {
+    throw new TypeError('osra: cannot serialize a circular structure - break the cycle or send the container by reference')
   }
+  walk.path.push(value)
   try {
     return quote
       ? quoteBoxObject<ReturnCastType, TModules>(value as Record<string, unknown>, context)
       : boxDispatch(value, context)
   } finally {
-    if (track) walk.path.delete(value)
+    walk.path.pop()
   }
 }
 
@@ -244,13 +250,11 @@ export const recursiveRevive = <
   context: RevivableContext<TModules>
 ): DeepReplaceWithRevive<T, TModules[number]> => {
   type ReturnCastType = DeepReplaceWithRevive<T, TModules[number]>
-  const track = isTrackable(value)
-  if (track) {
-    if (revivePath.has(value)) {
-      throw new TypeError('osra: cannot revive a circular structure')
-    }
-    revivePath.add(value)
+  if (!isTrackable(value)) return value as ReturnCastType
+  if (revivePath.includes(value)) {
+    throw new TypeError('osra: cannot revive a circular structure')
   }
+  revivePath.push(value)
   try {
     if (isQuotedBox(value)) {
       const inner = descend<Record<string, unknown>>(value.value, v => recursiveRevive(v, context))
@@ -264,6 +268,6 @@ export const recursiveRevive = <
     }
     return descend<ReturnCastType>(value, v => recursiveRevive(v, context))
   } finally {
-    if (track) revivePath.delete(value)
+    revivePath.pop()
   }
 }

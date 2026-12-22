@@ -96,6 +96,9 @@ export const instanceOfAny = (value: unknown, ctors: readonly (AnyConstructor | 
   // boxed value, several times over, so the walk should not pay for a dozen prototype lookups to
   // learn that a string is not an ImageBitmap.
   if (value === null || (typeof value !== 'object' && typeof value !== 'function')) return false
+  // Nor to learn it about a plain object or array, which most of a large payload is made of
+  const proto = Object.getPrototypeOf(value)
+  if (proto === Object.prototype || proto === Array.prototype || proto === null) return false
   for (const ctor of ctors) if (ctor && value instanceof ctor) return true
   return false
 }
@@ -103,41 +106,35 @@ export const instanceOfAny = (value: unknown, ctors: readonly (AnyConstructor | 
 export const isSharedArrayBuffer = (value: unknown): boolean =>
   instanceOfAny(value, [globalThis.SharedArrayBuffer])
 
-// Some entries are also clonable (ArrayBuffer, ImageBitmap, …) - outside a `transfer` box they fall back to clone
-export const isTransferable = (value: unknown): value is Transferable =>
-  instanceOfAny(value, [
-    globalThis.ArrayBuffer,
-    globalThis.MessagePort,
-    globalThis.ReadableStream,
-    globalThis.WritableStream,
-    globalThis.TransformStream,
-    globalThis.ImageBitmap,
-    globalThis.OffscreenCanvas,
-    (globalThis as { AudioData?: abstract new (...args: any[]) => unknown }).AudioData,
-    (globalThis as { VideoFrame?: abstract new (...args: any[]) => unknown }).VideoFrame,
-    (globalThis as { MediaSourceHandle?: abstract new (...args: any[]) => unknown }).MediaSourceHandle,
-    (globalThis as { MediaStreamTrack?: abstract new (...args: any[]) => unknown }).MediaStreamTrack,
-    (globalThis as { MIDIAccess?: abstract new (...args: any[]) => unknown }).MIDIAccess,
-    (globalThis as { RTCDataChannel?: abstract new (...args: any[]) => unknown }).RTCDataChannel,
-    (globalThis as { WebTransportReceiveStream?: abstract new (...args: any[]) => unknown }).WebTransportReceiveStream,
-    (globalThis as { WebTransportSendStream?: abstract new (...args: any[]) => unknown }).WebTransportSendStream,
-  ])
-
 // Structured clone can't copy these, so they must go on the transfer list - opt-in or not.
+const MUST_TRANSFER_CTORS = [
+  globalThis.MessagePort,
+  globalThis.ReadableStream,
+  globalThis.WritableStream,
+  globalThis.TransformStream,
+  globalThis.OffscreenCanvas,
+  (globalThis as { MediaSourceHandle?: AnyConstructor }).MediaSourceHandle,
+  (globalThis as { MediaStreamTrack?: AnyConstructor }).MediaStreamTrack,
+  (globalThis as { MIDIAccess?: AnyConstructor }).MIDIAccess,
+  (globalThis as { RTCDataChannel?: AnyConstructor }).RTCDataChannel,
+  (globalThis as { WebTransportReceiveStream?: AnyConstructor }).WebTransportReceiveStream,
+  (globalThis as { WebTransportSendStream?: AnyConstructor }).WebTransportSendStream,
+]
+
+// The added ones are also clonable - outside a `transfer` box they fall back to clone
+const TRANSFERABLE_CTORS = [
+  ...MUST_TRANSFER_CTORS,
+  globalThis.ArrayBuffer,
+  globalThis.ImageBitmap,
+  (globalThis as { AudioData?: AnyConstructor }).AudioData,
+  (globalThis as { VideoFrame?: AnyConstructor }).VideoFrame,
+]
+
+export const isTransferable = (value: unknown): value is Transferable =>
+  instanceOfAny(value, TRANSFERABLE_CTORS)
+
 export const isMustTransfer = (value: unknown): value is Transferable =>
-  instanceOfAny(value, [
-    globalThis.MessagePort,
-    globalThis.ReadableStream,
-    globalThis.WritableStream,
-    globalThis.TransformStream,
-    globalThis.OffscreenCanvas,
-    (globalThis as { MediaSourceHandle?: abstract new (...args: any[]) => unknown }).MediaSourceHandle,
-    (globalThis as { MediaStreamTrack?: abstract new (...args: any[]) => unknown }).MediaStreamTrack,
-    (globalThis as { MIDIAccess?: abstract new (...args: any[]) => unknown }).MIDIAccess,
-    (globalThis as { RTCDataChannel?: abstract new (...args: any[]) => unknown }).RTCDataChannel,
-    (globalThis as { WebTransportReceiveStream?: abstract new (...args: any[]) => unknown }).WebTransportReceiveStream,
-    (globalThis as { WebTransportSendStream?: abstract new (...args: any[]) => unknown }).WebTransportSendStream,
-  ])
+  instanceOfAny(value, MUST_TRANSFER_CTORS)
 
 export type { WebExtRuntime, WebExtPort, WebExtSender, WebExtOnConnect, WebExtOnMessage, WebExtEvent, WebExtGlobal } from './webext-types.js'
 

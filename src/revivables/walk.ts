@@ -8,7 +8,7 @@ import { recursiveBox } from './index.js'
  *  top of the stack is the one every nested `recursiveBox` call belongs to. */
 export type BoxWalk = {
   /** Values on the current path, so a cycle throws while sibling aliasing still works. */
-  readonly path: WeakSet<object>
+  readonly path: object[]
   /** How many `transfer()` wrappers are being boxed around the current value. */
   transferDepth: number
   /** Quote osra's own boxes too: the payload is another walk's output, relayed as user data. */
@@ -39,7 +39,7 @@ export const boxMessage = <TModules extends readonly RevivableModule[]>(
   { quoteAll = false }: { quoteAll?: boolean } = {},
 ): Capable => {
   const saved = current
-  const walk: BoxWalk = { path: new WeakSet(), transferDepth: 0, quoteAll, effects: [] }
+  const walk: BoxWalk = { path: [], transferDepth: 0, quoteAll, effects: [] }
   current = walk
   let failed = true
   try {

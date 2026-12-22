@@ -1,3 +1,5 @@
+import type { RevivableContext } from '../../src/revivables/index'
+
 import { expect } from 'chai'
 
 import {
@@ -5,14 +7,17 @@ import {
   isNonTransferablePlatformTransport,
   isWebExtensionTransport,
   isJsonOnlyTransport,
+  isMustTransfer,
+  isTransferable,
   isEmitJsonOnlyTransport,
   isReceiveJsonOnlyTransport,
   isWebExtensionRuntime,
   isWebExtensionPort,
   isWindow,
 } from '../../src/utils/type-guards'
+import { OSRA_BOX } from '../../src/types'
 import { normalizeTransport } from '../../src/connections/utils'
-import { defaultRevivableModules } from '../../src/revivables/index'
+import { defaultRevivableModules, identity, isRevivableBox, recursiveBox, transfer } from '../../src/revivables/index'
 
 // Mimics a cross-origin WindowProxy: any non-whitelisted access, including the `in` operator, throws SecurityError
 const crossOriginWindowMock = (): Window => {
@@ -221,5 +226,60 @@ export const objectsOnlyFlagsAreHonest = async () => {
         `${module.type} is flagged objectsOnly but claims ${String(primitive)}`,
       ).to.equal(false)
     }
+  }
+}
+
+/** The walker offers a plain object or array only to the default modules on its short list, so one
+ *  that claims them and is missing from it would silently stop being offered its own values. */
+export const plainContainersReachEveryModuleThatClaimsThem = async () => {
+  const context = {
+    transport: { emit: () => {}, receive: () => {} },
+    remoteUuid: crypto.randomUUID(),
+    sendMessage: () => {},
+    revivableModules: defaultRevivableModules,
+    eventTarget: new EventTarget(),
+  } as unknown as RevivableContext
+  for (const module of defaultRevivableModules) if ('init' in module) module.init(context)
+
+  const asyncIterable = { async *[Symbol.asyncIterator]() { yield 1 } }
+  const values: unknown[] = [
+    {}, [], [[]], { type: 'date' }, { then: () => {} }, { [OSRA_BOX]: 'neither' },
+    transfer(new ArrayBuffer(1)), identity({ marked: true }), identity(['marked']),
+    asyncIterable, Object.assign([1], asyncIterable),
+  ]
+  const claims = values.map(value => {
+    const proto = Object.getPrototypeOf(value)
+    expect(proto === Object.prototype || proto === Array.prototype, 'control: every value is plain').to.equal(true)
+    const claimedBy = defaultRevivableModules.find(module => module.isType(value))?.type
+    const boxed: unknown = recursiveBox(value as never, context)
+    expect(isRevivableBox(boxed) ? boxed.type : undefined).to.equal(claimedBy)
+    return claimedBy
+  })
+  expect(claims, 'control: some are claimed').to.include.members(['transfer', 'identity', 'asyncIterator', undefined])
+}
+
+/** An instance of every class this platform has, by name: `instanceof` is all the guards ask. */
+const instancesOf = (names: readonly string[]) =>
+  names
+    .map(name => [name, (globalThis as unknown as Record<string, { prototype: object } | undefined>)[name]] as const)
+    .filter((entry): entry is [string, { prototype: object }] => entry[1] !== undefined)
+    .map(([name, ctor]) => [name, Object.create(ctor.prototype) as object] as const)
+
+export const onlyTransferablesThatCannotBeClonedMustTransfer = () => {
+  const mustTransfer = instancesOf([
+    'MessagePort', 'ReadableStream', 'WritableStream', 'TransformStream', 'OffscreenCanvas', 'MediaSourceHandle',
+    'MediaStreamTrack', 'MIDIAccess', 'RTCDataChannel', 'WebTransportReceiveStream', 'WebTransportSendStream',
+  ])
+  const alsoClonable = instancesOf(['ArrayBuffer', 'ImageBitmap', 'AudioData', 'VideoFrame'])
+  expect(mustTransfer.length, 'control: ports and streams exist everywhere').to.be.greaterThan(3)
+  expect(alsoClonable.length, 'control: so does ArrayBuffer').to.be.greaterThan(0)
+  for (const [name, value] of mustTransfer) {
+    expect([isTransferable(value), isMustTransfer(value)], name).to.deep.equal([true, true])
+  }
+  for (const [name, value] of alsoClonable) {
+    expect([isTransferable(value), isMustTransfer(value)], name).to.deep.equal([true, false])
+  }
+  for (const other of [{}, [], Object.create(null), new Date(), new Uint8Array(1), () => {}, 'text', null, undefined]) {
+    expect([isTransferable(other), isMustTransfer(other)]).to.deep.equal([false, false])
   }
 }

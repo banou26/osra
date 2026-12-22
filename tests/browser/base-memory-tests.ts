@@ -87,6 +87,19 @@ export const errorHandlingNoLeak = async (transport: Transport, iterations = DEF
   }
 }
 
+export const unsendableArgsNoLeak = async (transport: Transport, iterations = DEFAULT_ITERATIONS) => {
+  const value = async (data: unknown) => data
+  expose(value, { transport })
+  const remote = await expose<typeof value>({}, { transport })
+  const circular: Record<string, unknown> = {}
+  circular.self = circular
+  let rejected = 0
+  for (let i = 0; i < iterations; i++) {
+    await remote(circular as never).catch(() => { rejected++ })
+  }
+  if (rejected !== iterations) throw new Error(`${iterations - rejected} calls with a circular argument did not reject`)
+}
+
 export const nestedCallbacksNoLeak = async (transport: Transport, iterations = DEFAULT_ITERATIONS) => {
   const value = async (callback: (innerCb: () => number) => number) => callback(() => 42)
   expose(value, { transport })
@@ -160,6 +173,7 @@ export const baseMemory = {
   largeDataTransferNoLeak,
   rapidConnectionNoLeak,
   errorHandlingNoLeak,
+  unsendableArgsNoLeak,
   nestedCallbacksNoLeak,
   concurrentCallsNoLeak,
   mapRoundTripNoLeak,

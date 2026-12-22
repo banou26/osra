@@ -46,6 +46,8 @@ export const transportTests: Readonly<Record<string, Readonly<Record<string, (tr
     userPoint: customRevivables.userPoint,
     userPointReturn: customRevivables.userPointReturn,
     userPointDefaultsStillWork: customRevivables.userPointDefaultsStillWork,
+    userModuleClaimsPlainObjectsAndArrays: customRevivables.userModuleClaimsPlainObjectsAndArrays,
+    userModuleReplacesMessagePort: customRevivables.userModuleReplacesMessagePort,
     callArgsAreWalkedOnce: customRevivables.callArgsAreWalkedOnce,
     aRevivingChunkThatThrowsErrorsTheStream: customRevivables.aRevivingChunkThatThrowsErrorsTheStream,
   },

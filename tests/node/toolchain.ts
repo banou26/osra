@@ -25,16 +25,18 @@ const installed = (pattern: RegExp) =>
 describe('the vite-plus toolchain is pinned as one release', () => {
   const vitePlus = lock.packages['node_modules/vite-plus']
   assert.ok(vitePlus, 'the lockfile installs no vite-plus')
-  const core = `npm:@voidzero-dev/vite-plus-core@${vitePlus.version}`
+  // the core counts by the vite it bundles, so only vite-plus itself says which one is its own
+  const core = vitePlus.dependencies?.vite ?? ''
 
   test('the vite alias names the core of the installed vite-plus, everywhere npm reads it', () => {
     assert.equal(manifest.devDependencies['vite-plus'], vitePlus.version)
+    assert.match(core, /^npm:@voidzero-dev\/vite-plus-core@\d/)
     assert.equal(manifest.devDependencies.vite, core)
     assert.equal(manifest.overrides?.vite, core)
     const vites = installed(/(^|\/)node_modules\/vite$/).map(
-      ([, entry]) => `${entry.name}@${entry.version}`,
+      ([, entry]) => `npm:${entry.name}@${entry.version}`,
     )
-    assert.deepEqual(vites, [`@voidzero-dev/vite-plus-core@${vitePlus.version}`])
+    assert.deepEqual(vites, [core])
   })
 
   test('the vitest pin is the vitest vite-plus itself depends on', () => {

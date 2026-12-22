@@ -17,6 +17,24 @@ export const onTeardown = (scope: WeakKey, fn: () => void): (() => void) => {
   return () => set.delete(fn)
 }
 
+/** Scopes with an open answer, one object for each answer. */
+const held = new Set<{ scope: WeakKey }>()
+
+/** `onTeardown` for whoever waits for an answer: keeps `scope` in memory until the returned function runs. Firefox collects
+ *  a worker that nobody holds, also while it compiles wasm (measured 2026-12-23), and a page often keeps nothing but the
+ *  promise of the answer. So a worker that is stopped before it answers keeps its connection, unless the app ends that
+ *  first. */
+export const onTeardownWhileOpen = (scope: WeakKey, fn: () => void): (() => void) => {
+  const remove = onTeardown(scope, fn)
+  if (tornDown.has(scope)) return remove
+  const hold = { scope }
+  held.add(hold)
+  return () => {
+    held.delete(hold)
+    remove()
+  }
+}
+
 /** Whether a scope's teardown has already run. Callers use this to REFUSE work rather than start it:
  *  `onTeardown` against a dead scope runs the callback immediately, which is a footgun inside an
  *  initializer, and anything registered afterwards is state no teardown will ever visit again. */

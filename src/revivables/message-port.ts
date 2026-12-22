@@ -216,18 +216,6 @@ const reviveInbound = <T>(
   deliver(revived)
 }
 
-// MUST stay in its own scope: sharing box()'s environment record would let the FR-held closure pin context/liveRef/handlers, breaking the gc-tracker contract
-const makeBoxGcNet = (
-  contextWeak: WeakRef<RevivableContext>,
-  stateWeak: WeakRef<ConnectionMessagePortState>,
-  portId: Uuid,
-) => () => {
-  const ctx = contextWeak.deref()
-  if (ctx) sendClose(ctx, portId)
-  const state = stateWeak.deref()
-  if (state) tombstonePort(state, portId)
-}
-
 /** Payloads that are already boxed, so the port listener forwards them as they are.
  *
  *  `function` has to box eagerly (the args must be snapshotted in the caller's synchronous frame,
@@ -274,20 +262,13 @@ export const box = <T, T2 extends RevivableContext = RevivableContext>(
   const liveRef: AnyPort<T> = value
   const portId: Uuid = globalThis.crypto.randomUUID()
 
-  const liveRefWeak = new WeakRef(liveRef)
-  const contextWeak = new WeakRef(context)
-  const stateWeak = new WeakRef(state)
-
   let cleanedUp = false
   const performCleanup = () => {
     if (cleanedUp) return
     cleanedUp = true
-    const st = stateWeak.deref()
-    if (st) tombstonePort(st, portId)
-    unregisterGc?.()
-    const live = liveRefWeak.deref()
-    live?.removeEventListener('message', outgoingListener as EventListener)
-    if (live instanceof EventPort) live._onClose = undefined
+    tombstonePort(state, portId)
+    liveRef.removeEventListener('message', outgoingListener as EventListener)
+    if (liveRef instanceof EventPort) liveRef._onClose = undefined
   }
 
   const handler = (message: Messages) => {
@@ -317,8 +298,6 @@ export const box = <T, T2 extends RevivableContext = RevivableContext>(
       seq: nextOutSeq(context, portId),
     })
   }
-
-  const unregisterGc = trackGc(liveRef, makeBoxGcNet(contextWeak, stateWeak, portId))
 
   liveRef.addEventListener('message', outgoingListener as EventListener)
   liveRef.start()
@@ -547,7 +526,7 @@ const reviveViaPortId = <T extends Capable>(
   const unregisterGc = trackGc(userPort, () => {
     sendClose(context, portId)
     performCleanup()
-  })
+  }, context)
 
   if (!(userPort instanceof EventPort)) {
     transferredRevivedPorts.set(userPort, () => {

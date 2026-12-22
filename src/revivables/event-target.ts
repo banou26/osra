@@ -109,10 +109,10 @@ export const revive = <T extends BoxedEventTarget, T2 extends RevivableContext>(
     },
   })
 
-  // Cleanup must NOT close over `target`, `regs`, or any user listener - the FR strong-holds it.
+  // must not close over `target`, `regs` or a listener of the user, which would keep `target` alive
   trackGc(target, () => {
     removeAllRpc().catch(() => {})
-  })
+  }, context)
 
   return target
 }

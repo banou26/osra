@@ -7,12 +7,11 @@ import type {
 } from '../utils/capable-check.js'
 
 import { BoxBase } from './utils.js'
-import { isTornDown, onTeardown } from '../utils/teardown.js'
+import { isTornDown, onTeardownWhileOpen } from '../utils/teardown.js'
 import {
   createRevivableChannel,
   revive as reviveMessagePort,
   BoxedMessagePort,
-  AnyPort,
 } from './message-port.js'
 
 export const type = 'promise' as const
@@ -53,9 +52,6 @@ export type BoxedPromise<T extends Capable = Capable> =
   & { port: BoxedMessagePort<Context> }
   & { [UnderlyingType]: T }
 
-// pins the revived port until settle: the port↔listener cycle has no other anchor
-const inFlightPromisePorts = new Set<AnyPort<Context>>()
-
 export const isType = (value: unknown): value is Promise<any> =>
   value instanceof Promise
 
@@ -83,24 +79,21 @@ export const revive = <T extends BoxedPromise, T2 extends RevivableContext>(
   context: T2
 ) => {
   const port = reviveMessagePort(value.port, context)
-  inFlightPromisePorts.add(port)
   // transferred MessagePorts keep working past protocol teardown, so those must stay pending rather than reject
   const wireRouted = 'portId' in value.port
   return new Promise<T[UnderlyingType]>((resolve, reject) => {
-    let removeTeardown: (() => void) | undefined
-    const settle = () => {
-      port.close()
-      inFlightPromisePorts.delete(port)
-      removeTeardown?.()
-    }
     // Same refuse-before-registering rule as function.revive: onTeardown runs its callback immediately on a
     // dead scope, which would otherwise reach `removeTeardown` from inside its own initializer
     if (wireRouted && isTornDown(context)) {
       reject(new Error('osra: connection closed'))
-      settle()
+      port.close()
       return
     }
-    removeTeardown = !wireRouted ? undefined : onTeardown(context, () => {
+    const settle = () => {
+      port.close()
+      removeTeardown?.()
+    }
+    const removeTeardown = !wireRouted ? undefined : onTeardownWhileOpen(context, () => {
       reject(new Error('osra: connection closed'))
       settle()
     })

@@ -1,4 +1,5 @@
 import type { Transport } from '../../src'
+import type { Message } from '../../src/types'
 
 import { expect } from 'chai'
 
@@ -442,7 +443,82 @@ export const droppedRelayedPortClosesTheSenderSide = async (transport: Transport
   }
 }
 
+/** A weak reference to what `connect` kept of a connection that then ends the way a stopped worker ends one: nothing
+ *  arrives any more, and nobody says so. The two ends hold only each other, so nothing but osra can keep them. A callback
+ *  has to return what it reaches: a bundler drops a mention without an effect, and with it what these tests are about. */
+const keptOnceStopped = async (connect: (here: Transport, there: Transport) => Promise<WeakKey>) => {
+  let stopped = false
+  const end = (mine: Set<(message: Message) => void>, theirs: Set<(message: Message) => void>): Transport => ({
+    canTransfer: false,
+    emit: message => {
+      const copy = structuredClone(message)
+      queueMicrotask(() => { if (!stopped) for (const listener of theirs) listener(copy) })
+    },
+    receive: listener => { mine.add(message => listener(message, {})) },
+  })
+  const [a, b] = [new Set<(message: Message) => void>(), new Set<(message: Message) => void>()]
+  const kept = new WeakRef(await connect(end(a, b), end(b, a)))
+  stopped = true
+  return kept
+}
+
+/** An app keeps what it got from a worker in an object of its own, and hands the worker a callback that reaches it. */
+export const aStoppedConnectionFreesWhatItsFunctionsReach = async (_transport: Transport) => {
+  const player = await keptOnceStopped(async (here, there) => {
+    const api = { watch: async (_onChange: () => unknown) => {} }
+    expose(api, { transport: there })
+    const player = { remote: await expose<typeof api>({}, { transport: here }) }
+    await player.remote.watch(() => player)
+    return player
+  })
+  await __osraForceGc()
+  expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
+}
+
+/** A listener nearly always reaches the target it listens to. */
+export const aStoppedConnectionFreesWhatItsListenersReach = async (_transport: Transport) => {
+  const player = await keptOnceStopped(async (here, there) => {
+    const api = { events: new EventTarget(), ping: async () => {} }
+    expose(api, { transport: there })
+    const remote = await expose<typeof api>({}, { transport: here })
+    const player = { events: remote.events }
+    player.events.addEventListener('change', () => player)
+    // a later call is answered, so the listener has crossed
+    await remote.ping()
+    return player
+  })
+  await __osraForceGc()
+  expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
+}
+
+/** Nothing but the connection holds an answer that is still open, and it has to hold it. */
+export const anOpenAnswerSurvivesACollection = async (transport: Transport) => {
+  const open: Array<(value: string) => void> = []
+  const later = () => new Promise<string>(resolve => { open.push(resolve) })
+  const api = {
+    call: later,
+    give: async () => ({ later: later() }),
+    take: async (value: { later: Promise<string> }) => value.later,
+    settle: async () => { for (const resolve of open.splice(0)) resolve('arrived') },
+  }
+  expose(api, { transport })
+  const remote = await expose<typeof api>({}, { transport })
+  const answers: string[] = []
+  const note = (what: string) => (value: string) => { answers.push(`${what} ${value}`) }
+  void remote.call().then(note('call'))
+  await remote.give().then(({ later }) => { void later.then(note('given')) })
+  void remote.take({ later: later() }).then(note('taken'))
+  await new Promise(resolve => setTimeout(resolve, 50))
+  await __osraForceGc()
+  await remote.settle()
+  await new Promise(resolve => setTimeout(resolve, 100))
+  expect(answers.sort()).to.deep.equal(['call arrived', 'given arrived', 'taken arrived'])
+}
+
 export const gc = {
+  anOpenAnswerSurvivesACollection,
+  aStoppedConnectionFreesWhatItsFunctionsReach,
+  aStoppedConnectionFreesWhatItsListenersReach,
   droppedRelayedPortClosesTheSenderSide,
   closingARevivedPortClosesTheSenderSide,
   relayedNestedPortSurvivesGcAfterTransfer,

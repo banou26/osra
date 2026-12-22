@@ -1,28 +1,23 @@
-/**
- * Run `cleanup` after `target` is garbage-collected. Returns a handle to
- * cancel the tracking before that happens.
- *
- * Backed by a single shared FinalizationRegistry - every revivable that
- * needs FR semantics goes through this so the boilerplate (token,
- * unregister, cycle-safety contract) lives in one place.
- *
- * Contract: `cleanup` MUST NOT (transitively) reference `target`. The
- * registry strong-holds the cleanup callback, the cleanup would then
- * strong-hold target, and the engine would never see target as
- * collectable. Use a `WeakRef` if cleanup needs something that points
- * back at target.
- *
- * Errors thrown from cleanup are swallowed: the callback fires from the
- * FR thread, where there's no caller to surface them to.
- */
 export type GcUnregister = () => void
 
-const registry = new FinalizationRegistry<() => void>((cleanup) => {
-  try { cleanup() } catch { /* no caller to surface to */ }
-})
+/**
+ * A registry for each owner, reachable through that owner alone. A registry holds its cleanups for good, so one for the whole
+ * page would keep every connection that nobody ends, as a stopped worker leaves it, and all the functions sent over it.
+ */
+const registries = new WeakMap<WeakKey, FinalizationRegistry<() => void>>()
 
-// Contract: `cleanup` MUST NOT (transitively) reference `target`, or the engine never sees target as collectable.
-export const trackGc = (target: WeakKey, cleanup: () => void): GcUnregister => {
+/**
+ * Runs `cleanup` once `target` is garbage-collected, unless `owner`, the connection it belongs to, went first. Without an
+ * `owner` that is the page itself. Returns what cancels it.
+ *
+ * `cleanup` may hold `owner`. It must not hold `target`, directly or through a scope they share, or `target` lives as long as
+ * `owner` does: what leads back to `target` goes in a `WeakRef`.
+ */
+export const trackGc = (target: WeakKey, cleanup: () => void, owner: WeakKey = globalThis): GcUnregister => {
+  const registry = registries.get(owner) ?? new FinalizationRegistry<() => void>(run => {
+    try { run() } catch { /* no caller to surface to */ }
+  })
+  registries.set(owner, registry)
   const token = {}
   registry.register(target, cleanup, token)
   return () => registry.unregister(token)

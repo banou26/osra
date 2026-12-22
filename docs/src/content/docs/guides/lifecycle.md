@@ -133,6 +133,22 @@ A signal that is already aborted when you call `expose()` short-circuits: nothin
 Note: aborting does not poison the transport.\
 Calling `expose()` on it again starts a completely fresh handshake.
 
+### Stopping a worker
+
+`worker.terminate()` does not close the connection, because a stopped worker cannot tell anyone that it is gone.\
+Your pending calls would never settle, and would stay in memory with everything they reach, so abort first:
+
+```ts twoslash
+declare const worker: Worker
+declare const controller: AbortController
+// ---cut---
+controller.abort()
+worker.terminate()
+```
+
+Note: keep a reference to the worker, or to anything you got from it, for as long as it may call you.\
+Firefox collects a worker that nobody holds, and only a pending call makes osra hold it for you.
+
 ## Closing one peer
 
 `unregisterSignal` ends your whole side at once.\

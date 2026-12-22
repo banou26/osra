@@ -4,7 +4,7 @@ import type { UnderlyingType, RevivableContext, BoxBase as BoxBaseType } from '.
 import { BoxBase } from './utils.js'
 import { boxMessage } from './walk.js'
 import { EventChannel, type EventPort } from '../utils/event-channel.js'
-import { isTornDown, onTeardown } from '../utils/teardown.js'
+import { isTornDown, onTeardownWhileOpen } from '../utils/teardown.js'
 import { box as boxMessagePort, postPreBoxed, revive as reviveMessagePort, BoxedMessagePort } from './message-port.js'
 
 export const type = 'function' as const
@@ -17,9 +17,6 @@ type ResultMessage =
   | { type: 'throw', error: Capable }
 
 type CallContext = [EventPort<Capable>, Capable[]]
-
-// Pins return-value ports between call-site return and result arrival - the cycle has no other anchor.
-const inFlightReturnPorts = new Set<EventPort<Capable>>()
 
 /** Releases a result the peer can never receive. Top level and best effort ON PURPOSE: walking into the
  *  value is what boxing does, and boxing into a dead context is the thing the caller is avoiding. */
@@ -118,16 +115,13 @@ export const revive = <T extends BoxedFunction, T2 extends RevivableContext>(
       const boxedArgs = boxMessage(args, context)
 
       const { port1: returnLocal, port2: returnRemote } = new EventChannel<Capable, Capable>()
-      inFlightReturnPorts.add(returnLocal)
 
-      let removeTeardown: (() => void) | undefined
       const settle = () => {
         returnLocal.close()
-        inFlightReturnPorts.delete(returnLocal)
-        removeTeardown?.()
+        removeTeardown()
       }
       // Connection death must reject calls - GC-drop of the proxy intentionally does not (see funcDropDoesNotRejectPending).
-      removeTeardown = onTeardown(context, () => {
+      const removeTeardown = onTeardownWhileOpen(context, () => {
         reject(new Error('osra: connection closed'))
         settle()
       })

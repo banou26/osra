@@ -5,6 +5,7 @@ import type { MessageContext } from '../../src/utils/transport'
 import { expect } from 'chai'
 
 import { expose, relay } from '../../src/index'
+import { EventChannel } from '../../src/utils/event-channel'
 import { OSRA_BOX, OSRA_KEY, OSRA_DEFAULT_KEY } from '../../src/types'
 import { makeJsonTransport } from './utils'
 
@@ -239,6 +240,36 @@ export const earlyPortMessageBuffersBelowPendingCap = async () => {
   await settle()
 
   expect(peer.taken[0]!.messages).to.deep.equal(['early', 'follow-up'])
+}
+
+/** A port whose first messages the transport refuses never crosses, and must leave nothing that counts against the cap. */
+export const refusedPortsLeaveNothingPending = async () => {
+  const { a, b } = transportPair(true)
+  let refuses = false
+  const refusing = {
+    ...a,
+    emit: (message: Message) => {
+      if (refuses && message.type === 'message') throw new Error('refused')
+      ;(a as unknown as { emit: (message: Message) => void }).emit(message)
+    },
+  } as Transport
+  const api = {
+    take: async (_port: unknown) => {},
+    // over this transport the value arrives before the message that brings its promise
+    early: async () => ({ later: Promise.resolve('arrived') }),
+  }
+  expose(api, { transport: b })
+  const remote = await expose<typeof api>({}, { transport: refusing })
+  for (let i = 0; i < PENDING_PORT_LIMIT; i++) {
+    const { port1, port2 } = new EventChannel<string, string>()
+    port1.postMessage('waiting')
+    await Promise.resolve()
+    refuses = true
+    await expect(remote.take(port2)).to.eventually.be.rejectedWith('refused')
+    refuses = false
+  }
+  const { later } = await remote.early()
+  expect(await Promise.race([later, new Promise(resolve => setTimeout(resolve, 500, 'dropped'))])).to.equal('arrived')
 }
 
 export const earlyPortMessageDroppedAtPendingCap = async () => {

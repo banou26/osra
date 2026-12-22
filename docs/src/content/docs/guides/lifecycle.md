@@ -136,7 +136,8 @@ Calling `expose()` on it again starts a completely fresh handshake.
 ### Stopping a worker
 
 `worker.terminate()` does not close the connection, because a stopped worker cannot tell anyone that it is gone.\
-Your pending calls would never settle, and would stay in memory with everything they reach, so abort first:
+Your pending calls would never settle, and neither would an `expose()` that is still waiting for the worker to start.\
+Both would stay in memory with everything they reach, so abort first:
 
 ```ts twoslash
 declare const worker: Worker
@@ -145,6 +146,8 @@ declare const controller: AbortController
 controller.abort()
 worker.terminate()
 ```
+
+Give each worker a controller of its own, because a signal that outlives the worker keeps its connection in memory.
 
 Note: keep a reference to the worker, or to anything you got from it, for as long as it may call you.\
 Firefox collects a worker that nobody holds, and only a pending call makes osra hold it for you.

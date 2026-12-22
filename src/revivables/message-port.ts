@@ -300,7 +300,13 @@ export const box = <T, T2 extends RevivableContext = RevivableContext>(
   }
 
   liveRef.addEventListener('message', outgoingListener as EventListener)
-  liveRef.start()
+  try {
+    // an EventPort sends what it already holds right here, and the transport may refuse that
+    liveRef.start()
+  } catch (error) {
+    performCleanup()
+    throw error
+  }
 
   if (liveRef instanceof EventPort) {
     liveRef._onClose = () => {

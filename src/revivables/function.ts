@@ -103,16 +103,16 @@ export const revive = <T extends BoxedFunction, T2 extends RevivableContext>(
 
   return ((...args: Capable[]) =>
     new Promise((resolve, reject) => {
+      const refuse = () => reject(new Error('osra: connection closed'))
       // Refuse BEFORE allocating anything. A dead connection can never answer, and the boxing below would
       // strand these args in routing state no teardown will visit again, locking any stream among them.
-      // This also keeps `onTeardown`'s immediate-run branch unreachable from inside `settle`'s initializer.
-      if (isTornDown(context)) {
-        reject(new Error('osra: connection closed'))
-        return
-      }
+      if (isTornDown(context)) return refuse()
 
       // Before the channel for the answer opens: arguments that cannot cross throw here, and nothing would ever close it
       const boxedArgs = boxMessage(args, context)
+      // Boxing runs the getters of the app, and one of them can end the connection. `onTeardown` would then run its callback at
+      // once, before `removeTeardown` is assigned.
+      if (isTornDown(context)) return refuse()
 
       const { port1: returnLocal, port2: returnRemote } = new EventChannel<Capable, Capable>()
 
@@ -122,7 +122,7 @@ export const revive = <T extends BoxedFunction, T2 extends RevivableContext>(
       }
       // Connection death must reject calls - GC-drop of the proxy intentionally does not (see funcDropDoesNotRejectPending).
       const removeTeardown = onTeardownWhileOpen(context, () => {
-        reject(new Error('osra: connection closed'))
+        refuse()
         settle()
       })
 

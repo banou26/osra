@@ -63,6 +63,10 @@ type Reg = { eventType: string, listener: EventListener, capture: boolean, wire:
 const findReg = (regs: Reg[], eventType: string, listener: EventListener, capture: boolean): Reg | undefined =>
   regs.find(r => r.eventType === eventType && r.listener === listener && r.capture === capture)
 
+// made outside `revive`, whose functions share one scope: that holds `regs`, and a listener of the user nearly always leads to
+// the target it listens to, which would never be collected
+const cleanupOf = (removeAll: () => Promise<unknown>) => () => { removeAll().catch(() => {}) }
+
 export const revive = <T extends BoxedEventTarget, T2 extends RevivableContext>(value: T, context: T2) => {
   const addRpc = reviveFunction(value.addListener, context)
   const removeRpc = reviveFunction(value.removeListener, context)
@@ -109,10 +113,7 @@ export const revive = <T extends BoxedEventTarget, T2 extends RevivableContext>(
     },
   })
 
-  // must not close over `target`, `regs` or a listener of the user, which would keep `target` alive
-  trackGc(target, () => {
-    removeAllRpc().catch(() => {})
-  }, context)
+  trackGc(target, cleanupOf(removeAllRpc), context)
 
   return target
 }

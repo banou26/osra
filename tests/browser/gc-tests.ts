@@ -491,6 +491,29 @@ export const aStoppedConnectionFreesWhatItsListenersReach = async (_transport: T
   expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
 }
 
+/** What cleans up after a revived event target stays with the connection, so it must not reach the listeners of the user. */
+export const aDroppedEventTargetIsFreedAfterItsConnectionEnded = async (_transport: Transport) => {
+  const { port1, port2 } = new MessageChannel()
+  const api = { events: new EventTarget(), ping: async () => {} }
+  expose(api, { transport: port1 })
+  const connection = new AbortController()
+  const held: { ping?: unknown } = {}
+  const player = await (async () => {
+    const remote: { events?: EventTarget, ping: () => Promise<void> } =
+      await expose<typeof api>({}, { transport: port2, unregisterSignal: connection.signal })
+    const player = { events: remote.events! }
+    player.events.addEventListener('change', () => player)
+    await remote.ping()
+    held.ping = remote.ping
+    remote.events = undefined
+    connection.abort()
+    return new WeakRef(player)
+  })()
+  await __osraForceGc()
+  expect(player.deref() === undefined, 'only the rest of the connection is held').to.equal(true)
+  expect(held.ping, 'and that is still held here').to.not.equal(undefined)
+}
+
 /** Nothing but the connection holds an answer that is still open, and it has to hold it. */
 export const anOpenAnswerSurvivesACollection = async (transport: Transport) => {
   const open: Array<(value: string) => void> = []
@@ -519,6 +542,7 @@ export const gc = {
   anOpenAnswerSurvivesACollection,
   aStoppedConnectionFreesWhatItsFunctionsReach,
   aStoppedConnectionFreesWhatItsListenersReach,
+  aDroppedEventTargetIsFreedAfterItsConnectionEnded,
   droppedRelayedPortClosesTheSenderSide,
   closingARevivedPortClosesTheSenderSide,
   relayedNestedPortSurvivesGcAfterTransfer,

@@ -1,8 +1,9 @@
 export type GcUnregister = () => void
 
 /**
- * A registry for each owner, reachable through that owner alone. A registry holds its cleanups for good, so one for the whole
- * page would keep every connection that nobody ends, as a stopped worker leaves it, and all the functions sent over it.
+ * A registry for each owner, reachable through that owner alone. A registry holds a cleanup until its target is collected, and a
+ * cleanup leads through its connection to the functions of the app, which often lead back to the target. So one registry for the
+ * whole page would keep every connection that nobody ends, as a stopped worker leaves it.
  */
 const registries = new WeakMap<WeakKey, FinalizationRegistry<() => void>>()
 

@@ -2,9 +2,10 @@ import type { Transport } from '../../src'
 import type { Message } from '../../src/types'
 import type { MessageContext } from '../../src/utils/transport'
 
+import { cborTransport } from '../../src'
 import { makeCloneOnlyLoopback } from '../browser/utils'
 
-export type NodeTransportName = 'Node' | 'NodeJSON' | 'NodeCloneOnly'
+export type NodeTransportName = 'Node' | 'NodeJSON' | 'NodeCBOR' | 'NodeCloneOnly'
 
 export type NodeTransportEntry = {
   readonly name: NodeTransportName
@@ -53,6 +54,16 @@ const jsonLoopback = (): Transport => {
   }
 }
 
+const cborLoopback = (): Transport => {
+  const { port1, port2 } = loopback()
+  return cborTransport({
+    emit: bytes => port1.postMessage(bytes),
+    receive: listener => {
+      port2.addEventListener('message', event => listener((event as MessageEvent).data as Uint8Array))
+    },
+  })
+}
+
 export const nodeTransports: readonly NodeTransportEntry[] = [
   {
     name: 'Node',
@@ -68,6 +79,12 @@ export const nodeTransports: readonly NodeTransportEntry[] = [
   {
     name: 'NodeJSON',
     factory: jsonLoopback,
+    memoryIterations: 2_500,
+    memoryThreshold: 1_600_000,
+  },
+  {
+    name: 'NodeCBOR',
+    factory: cborLoopback,
     memoryIterations: 2_500,
     memoryThreshold: 1_600_000,
   },

@@ -15,6 +15,7 @@ export * from './types.js'
 export * from './revivables/index.js'
 export * from './connections/index.js'
 export * from './utils/index.js'
+export * from './cbor-transport.js'
 
 // named for the revivable context specifically: `ContextOf` is the PUBLIC helper for a connection
 // context builder, re-exported from connections/utils, and two of them in one module is a trap

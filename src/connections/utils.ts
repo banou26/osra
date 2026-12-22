@@ -13,7 +13,7 @@ import {
   isNonTransferablePlatformTransport, isWebExtensionTransport,
 } from '../utils/type-guards.js'
 
-type TransportFields = { isJson?: boolean, canTransfer?: boolean, emit?: unknown, receive?: unknown }
+type TransportFields = { isJson?: boolean, rawBuffers?: boolean, canTransfer?: boolean, emit?: unknown, receive?: unknown }
 
 // never read a field off a bare platform transport: a cross-origin window throws on property access
 const transportFields = (transport: Transport): TransportFields =>
@@ -22,7 +22,7 @@ const transportFields = (transport: Transport): TransportFields =>
     : { emit: transport, receive: transport }
 
 export const normalizeTransport = (transport: Transport): Transport => {
-  const { emit, receive, isJson: explicitIsJson, canTransfer: explicitCanTransfer } = transportFields(transport)
+  const { emit, receive, isJson: explicitIsJson, rawBuffers, canTransfer: explicitCanTransfer } = transportFields(transport)
   // probe the embedded platform transports, not the wrapper: a custom { emit: webSocket } is JSON-only even though the wrapper is not
   const isJson =
     explicitIsJson
@@ -36,6 +36,7 @@ export const normalizeTransport = (transport: Transport): Transport => {
   return {
     isJson,
     canTransfer,
+    ...(rawBuffers ? { rawBuffers } : {}),
     ...(emit !== undefined ? { emit } : {}),
     ...(receive !== undefined ? { receive } : {}),
   } as Transport

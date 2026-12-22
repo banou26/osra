@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
 import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
@@ -19,4 +20,11 @@ test('require loads osra, and it is the same module import loads', async () => {
   assert.equal(typeof required.expose, 'function')
   assert.equal(required.expose, (await import('osra')).expose)
   assert.equal((require('osra/build/index') as typeof import('osra')).expose, required.expose)
+})
+
+// Jest's jsdom environment has neither, and an app's tests load osra whether they use CBOR or not
+test('osra loads without TextEncoder and TextDecoder', () => {
+  // node loads its fetch, which needs them, at the first mention of one of its classes
+  const script = `Response; WebSocket; delete globalThis.TextEncoder; delete globalThis.TextDecoder; await import(${JSON.stringify(import.meta.resolve('osra'))})`
+  execFileSync(process.execPath, ['--input-type=module', '--eval', script], { stdio: 'pipe' })
 })

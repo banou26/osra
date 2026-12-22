@@ -2,9 +2,10 @@ import type { Transport } from '../../src'
 import type { Message } from '../../src/types'
 import type { MessageContext } from '../../src/utils/transport'
 
+import { cborTransport } from '../../src'
 import { makeCloneOnlyLoopback } from './utils'
 
-export type TransportName = 'Web' | 'JSON' | 'CloneOnly'
+export type TransportName = 'Web' | 'JSON' | 'CBOR' | 'CloneOnly'
 
 export type TransportEntry = {
   readonly name: TransportName
@@ -24,6 +25,13 @@ const jsonLoopback = (): Transport => ({
   },
   emit: (message: Message) => {
     window.postMessage(JSON.stringify(message))
+  },
+})
+
+const cborLoopback = (): Transport => cborTransport({
+  emit: bytes => window.postMessage(bytes),
+  receive: listener => {
+    window.addEventListener('message', event => listener((event as MessageEvent).data as Uint8Array))
   },
 })
 
@@ -47,6 +55,12 @@ export const transports: readonly TransportEntry[] = [
     factory: jsonLoopback,
     memoryIterations: 2_500,
     // baseline growth sits near 1.25 MB for the heaviest test, so leave headroom
+    memoryThreshold: 1_600_000,
+  },
+  {
+    name: 'CBOR',
+    factory: cborLoopback,
+    memoryIterations: 2_500,
     memoryThreshold: 1_600_000,
   },
   // structured clone with no transfer list: what a structured-clone WebExtension port gives a connection

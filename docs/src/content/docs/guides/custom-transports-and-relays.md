@@ -32,6 +32,34 @@ expose({}, { transport: { emit: window.parent, receive: window } })
 
 `isJson` tells osra whether your channel can carry structured-clone values. Leave `isJson` unset when wrapping a bare WebExtension port so osra can probe for structured-clone support at connection startup, or pass `isJson: false` when structured clone is guaranteed (for example with `"message_serialization": "structured_clone"` on Chrome 148+ or Firefox) to also unlock structured-clone types such as `Blob` and `File` at compile time.
 
+## Channels that carry bytes
+
+Over a JSON transport, an `ArrayBuffer` or typed array crosses as base64 text, a third larger than it is. `cborTransport` sends osra's messages as [CBOR](https://www.rfc-editor.org/rfc/rfc8949) instead, a binary form of JSON that holds buffers as they are. Give it a `WebSocket`, the browser's or one of the `ws` package's on a server, or an `emit` and a `receive` that deal in bytes:
+
+```ts
+import { cborTransport, expose } from 'osra'
+
+// over a WebSocket
+const remote = await expose<Api>({}, { transport: cborTransport(socket) })
+
+// over anything else that carries bytes, here an FKN room
+const remote = await expose<Api>({}, {
+  transport: cborTransport({
+    emit: bytes => { room.send(bytes) },
+    receive: listener => {
+      room.on(event => { if (event.type === 'bytes') listener(event.message.bytes) })
+    }
+  })
+})
+```
+
+- Both ends have to use it, since a peer on JSON does not understand the messages.
+- It carries [the same types as JSON](/guides/supported-types/), and the type checker holds you to them.
+- `emit` gets one whole message as a `Uint8Array`, and `receive` has to hand over whole messages too, as an `ArrayBuffer` or any view of one. Over a raw TCP stream you need to mark where each message ends.
+- A `WebSocket` gets `binaryType = 'arraybuffer'`. Text and bytes that are not osra's are ignored, so the channel can carry other traffic.
+- A channel may limit the size of a message. An FKN room takes about 196 KB by default and refuses more, so send anything larger as a `ReadableStream`, one chunk per message.
+- It shines with binary data: a 3 MB picture crosses as 3 MB instead of 4, and takes a fraction of the time to pack. Large lists of plain records are faster over JSON, which the browser reads and writes natively.
+
 ## `canTransfer`
 
 Structured-clone channels that have no transfer list (such as `BroadcastChannel`, WebExtension ports, or custom wrappers around structured `emit` handlers that cannot move `MessagePort`s) must set `canTransfer: false`. Otherwise osra will pass raw `MessagePort`s to `emit`, which fails with `DataCloneError`.
@@ -89,4 +117,18 @@ import { relay } from 'osra'
 const worker = new Worker('')
 const iframe = document.querySelector('iframe')!
 relay(worker, { emit: iframe.contentWindow!, receive: window })
+```
+
+The two sides can be different kinds of channel, like a worker and a `WebSocket`. Wrap the `WebSocket` in [`cborTransport`](#channels-that-carry-bytes) then: a worker sends buffers, `undefined` and `NaN` as they are, and JSON text has no way to write them. For the same reason `cborTransport` on one side does not go with JSON on the other.
+
+```ts title="page.ts"
+relay(worker, cborTransport(socket))
+```
+
+The worker has to expose with `canTransfer: false`, since a `WebSocket` cannot carry the `MessagePort`s it would otherwise move:
+
+```ts title="worker.ts"
+const remote = await expose<Api>({}, {
+  transport: { emit: globalThis, receive: globalThis, canTransfer: false }
+})
 ```

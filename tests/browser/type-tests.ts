@@ -1,4 +1,4 @@
-import { expose } from '../../src/index'
+import { cborTransport, expose } from '../../src/index'
 import type {
   Capable, Structurable, Jsonable, Remote,
   RevivableModule, RevivableContext, BoxBase,
@@ -25,6 +25,22 @@ const _exposeWrappedJsonChecks = () => {
   expose({ file: new File([], '') }, { transport: { isJson: false, emit: port, receive: port } })
   // @ts-expect-error wrapped port with isJson: false still cannot send a transfer-only TransformStream
   expose({ pipe: new TransformStream() }, { transport: { isJson: false, emit: port, receive: port } })
+}
+
+const _exposeCborChecks = () => {
+  const ws = {} as WebSocket
+  const channel = cborTransport({
+    emit: bytes => ws.send(bytes),
+    receive: listener => { ws.onmessage = event => listener(event.data as ArrayBuffer) },
+  })
+  expose({ save: async (bytes: Uint8Array, at: Date) => bytes.length + at.getTime() }, { transport: cborTransport(ws) })
+  expose({ save: async (bytes: Uint8Array, at: Date) => bytes.length + at.getTime() }, { transport: channel })
+  // @ts-expect-error CBOR carries what JSON does, so File must be rejected
+  expose({ file: new File([], '') }, { transport: cborTransport(ws) })
+  // @ts-expect-error a page's window carries no bytes
+  cborTransport(window)
+  // callers with an emit and a receive of their own keep the types of both parameters
+  expose({}, { transport: { emit: message => { message.uuid satisfies string }, receive: listener => { listener satisfies Function } } })
 }
 
 type Expect<T extends true> = T

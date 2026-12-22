@@ -19,6 +19,7 @@ The following table contains osra's natively supported transports, with their co
 | WebExtension [`Port`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/Port) | JSON (auto-negotiates structured clone) | Upgrades to raw binary structured clone when both peers support it (Firefox, and Chrome 148+ / Safari with `"message_serialization": "structured_clone"`), with no transfer list |
 | WebExtension [`runtime.onMessage`](https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/onMessage) | JSON (auto-negotiates structured clone) | Receive only, pair it with a `sendMessage` emit; pass `{ isJson: false, emit, receive }` if structured clone is guaranteed to enable `Blob`/`File` types |
 | Node.js `MessagePort`, `parentPort` | structured | See [Node.js](#nodejs) below |
+| `cborTransport(channel)` | CBOR | Around a `WebSocket` or any other [channel that carries bytes](/guides/custom-transports-and-relays/#channels-that-carry-bytes) |
 | `{ emit, receive }` | either | See [custom transports](/guides/custom-transports-and-relays/) |
 
 
@@ -193,10 +194,10 @@ wss.on('connection', async ws => {
     {
       transport: {
         isJson: true,
-        emit: (data) => ws.send(data.toString()),
+        emit: (message) => ws.send(JSON.stringify(message)),
         receive: (listener) => {
-          ws.on('message', data => {
-            listener(JSON.parse(data.toString()), {})
+          ws.on('message', (data, binary) => {
+            if (!binary) listener(JSON.parse(data.toString()), {})
           })
         }
       }
@@ -220,6 +221,8 @@ const { mult } = await expose<Payload>(
 
 await mult(3, 7) // 21
 ```
+
+If your calls carry binary data, wrap the socket in [`cborTransport`](/guides/custom-transports-and-relays/#channels-that-carry-bytes) on both ends: `{ transport: cborTransport(socket) }` in the browser and `{ transport: cborTransport(ws) }` on the server. To move your clients over one by one, let the server call `expose()` twice on each socket, once with each transport: each client is answered in the format it speaks.
 
 ## WebExtension
 

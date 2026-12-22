@@ -137,7 +137,7 @@ Since `expose()` infers its value with a `const` type parameter, inline array li
 ## JSON transports check harder
 
 `Capable` resolves against the transport `expose()` inferred, so the same value can be legal on one channel and rejected on another.\
-On a [JSON transport](/guides/transport-modes/), the base of the union narrows down to `Jsonable`, and the modules that only work with structured clone (`Blob`, `File`, and the clonable and transferable host objects) stop contributing their types.\
+On a [JSON transport](/guides/transport-modes/), and on `cborTransport`, which carries the same values, the base of the union narrows down to `Jsonable`, and the modules that only work with structured clone (`Blob`, `File`, and the clonable and transferable host objects) stop contributing their types.\
 This means that a value JSON would silently mangle fails at compile time instead:
 
 ```ts twoslash

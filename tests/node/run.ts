@@ -10,6 +10,7 @@ import { nodeTransports } from './transports'
 import { browserOnly } from './browser-only'
 import * as workerThreads from './worker-threads'
 import { useWebSocketRelay } from './ws-relay'
+import * as wsServer from './ws-server'
 
 /** The browser registry, run under node. Same test functions, node-native transports, node:test
  *  as the harness. Skips are explicit and carry a reason (browser-only.ts), so a test that stops
@@ -84,11 +85,13 @@ for (const [group, suite] of Object.entries(standaloneTests)) {
   })
 }
 
-describe('WorkerThreads', () => {
-  for (const [name, fn] of Object.entries(workerThreads)) {
-    if (typeof fn !== 'function') continue
-    test(name, { timeout: TEST_TIMEOUT_MS }, async () => {
-      await (fn as () => Promise<void>)()
-    })
-  }
-})
+for (const [group, suite] of Object.entries({ WorkerThreads: workerThreads, WsServer: wsServer })) {
+  describe(group, () => {
+    for (const [name, fn] of Object.entries(suite)) {
+      if (typeof fn !== 'function') continue
+      test(name, { timeout: TEST_TIMEOUT_MS }, async () => {
+        await (fn as () => Promise<void>)()
+      })
+    }
+  })
+}

@@ -1,6 +1,6 @@
 import { expect } from 'chai'
 
-import { expose, context } from '../../src/index'
+import { cborTransport, expose, context } from '../../src/index'
 
 // Platform transports the parameterized matrix can't cover: a real SharedWorker and real WebSockets.
 
@@ -62,6 +62,56 @@ export const webSocketCallback = async () => {
     expose(value, { transport: socketA, key })
     const remote = await expose<typeof value>({}, { transport: socketB, key })
     expect(await remote.run(async () => 21)).to.equal(42)
+  } finally {
+    socketA.close()
+    socketB.close()
+  }
+}
+
+export const webSocketCbor = async () => {
+  const socketA = new WebSocket('ws://localhost:3001')
+  const socketB = new WebSocket('ws://localhost:3001')
+  const key = relayKey()
+  const sent: unknown[] = []
+  const states = new Set<number>()
+  let heard = 0
+  const stop = new AbortController()
+  for (const socket of [socketA, socketB]) {
+    const send = socket.send.bind(socket)
+    socket.send = data => {
+      sent.push(data)
+      states.add(socket.readyState)
+      send(data)
+    }
+  }
+  const { addEventListener, removeEventListener } = socketA
+  socketA.addEventListener = (type: string, ...rest: unknown[]) => {
+    if (type === 'message') heard++
+    return Reflect.apply(addEventListener, socketA, [type, ...rest])
+  }
+  socketA.removeEventListener = (type: string, ...rest: unknown[]) => {
+    if (type === 'message') heard--
+    return Reflect.apply(removeEventListener, socketA, [type, ...rest])
+  }
+  const origins: (string | undefined)[] = []
+  try {
+    const value = { reverse: async (bytes: Uint8Array) => bytes.slice().reverse() }
+    // both before the sockets are open, as an app would
+    expose(context(({ origin }) => { origins.push(origin); return value }), {
+      transport: cborTransport(socketA), key, unregisterSignal: stop.signal,
+    })
+    const remote = await expose<typeof value>({}, { transport: cborTransport(socketB), key })
+    expect([...await remote.reverse(Uint8Array.of(1, 2, 250))]).to.deep.equal([250, 2, 1])
+    // a peer on plain text shares the socket and is not heard
+    socketB.send(JSON.stringify({ hello: 'there' }))
+    expect([...await remote.reverse(Uint8Array.of(9, 8))]).to.deep.equal([8, 9])
+    expect(sent.filter(data => typeof data === 'string').length).to.equal(1)
+    expect(sent.length).to.be.greaterThan(4)
+    expect([...states]).to.deep.equal([WebSocket.OPEN])
+    expect(origins).to.deep.equal(['ws://localhost:3001'])
+    expect(heard).to.equal(1)
+    stop.abort()
+    expect(heard).to.equal(0)
   } finally {
     socketA.close()
     socketB.close()

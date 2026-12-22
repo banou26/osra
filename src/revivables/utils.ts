@@ -72,20 +72,22 @@ export const isRevivableBox = (value: unknown): value is BoxBase =>
   && OSRA_BOX in value
   && value[OSRA_BOX] === 'revivable'
 
-/** Wire shape for an ArrayBuffer: base64 on JSON, raw on clone. */
+/** Wire shape for an ArrayBuffer: base64 on JSON, raw on clone and on `cborTransport`. */
 export type BoxedBuffer<TCtx extends RevivableContext = RevivableContext> =
-  IsJsonOnlyTransport<TCtx['transport']> extends true ? { base64Buffer: string }
+  TCtx['transport'] extends { rawBuffers: true } ? { arrayBuffer: ArrayBuffer }
+  : IsJsonOnlyTransport<TCtx['transport']> extends true ? { base64Buffer: string }
   : IsJsonOnlyTransport<TCtx['transport']> extends false ? { arrayBuffer: ArrayBuffer }
   : { base64Buffer: string } | { arrayBuffer: ArrayBuffer }
 
 export const boxBuffer = <TCtx extends RevivableContext>(
   buffer: ArrayBuffer,
   context: TCtx,
-): BoxedBuffer<TCtx> =>
-  (isJsonOnlyTransport(context.transport)
-    ? { base64Buffer: bytesToBase64(new Uint8Array(buffer)) }
-    : { arrayBuffer: buffer }
-  ) as BoxedBuffer<TCtx>
+): BoxedBuffer<TCtx> => (
+  !isJsonOnlyTransport(context.transport) ? { arrayBuffer: buffer }
+  : !('rawBuffers' in context.transport) ? { base64Buffer: bytesToBase64(new Uint8Array(buffer)) }
+  // the bytes are written later than this, so a copy, like base64: the app may reuse the buffer at once
+  : { arrayBuffer: new Uint8Array(buffer).slice().buffer }
+) as BoxedBuffer<TCtx>
 
 export const reviveBuffer = (boxed: { arrayBuffer: ArrayBuffer } | { base64Buffer: string }): ArrayBuffer =>
   'arrayBuffer' in boxed

@@ -13,9 +13,9 @@ export const useWebSocketRelay = (port = RELAY_PORT) => {
   before(async () => {
     const relay = new WebSocketServer({ port })
     relay.on('connection', socket => {
-      socket.on('message', data => {
+      socket.on('message', (data, binary) => {
         for (const client of relay.clients) {
-          if (client !== socket && client.readyState === 1) client.send(data.toString())
+          if (client !== socket && client.readyState === 1) client.send(data, { binary })
         }
       })
     })

@@ -6,14 +6,14 @@ description: What you can send across a connection, and which types need a struc
 Osra supports transmitting almost all of the Web platform's values.\
 If you try to use a value that your transport does not support, osra's type system will reject it at compile time with a nice error message.
 
-| Type | Structured | JSON | Notes |
+| Type | Structured | JSON, CBOR | Notes |
 |---|---|---|---|
 | Strings, numbers, booleans, `null`, plain objects, arrays | ✅ | ✅ | |
 | `undefined`, `NaN`, `±Infinity` | ✅ | ✅ | Kept intact on JSON too, where `JSON.stringify` would lose them |
 | `Date` | ✅ | ✅ | |
 | `bigint` | ✅ | ✅ | |
 | `Map`, `Set` | ✅ | ✅ | Keys and values go through the same treatment |
-| `ArrayBuffer`, `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `Float16Array`, `Float32Array`, `Float64Array`, `BigInt64Array`, `BigUint64Array` | ✅ | ✅ | base64 encoded on JSON |
+| `ArrayBuffer`, `Int8Array`, `Uint8Array`, `Uint8ClampedArray`, `Int16Array`, `Uint16Array`, `Int32Array`, `Uint32Array`, `Float16Array`, `Float32Array`, `Float64Array`, `BigInt64Array`, `BigUint64Array` | ✅ | ✅ | base64 encoded on JSON, as they are on CBOR |
 | `Error` and built-in subclasses | ✅ | ✅ | Built-in classes keep their class, your own become a plain `Error` |
 | `symbol` | ✅ | ✅ | `Symbol.for` keeps its key, `Symbol()` keeps its identity |
 | Function | ✅ | ✅ | Becomes `(...args) => Promise<result>`, arguments and results included |

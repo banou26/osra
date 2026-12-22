@@ -5,6 +5,7 @@ import * as base64 from './base64'
 import * as binaryTransport from './binary-transport'
 import { baseMemory } from './base-memory-tests'
 import { gc } from './gc-tests'
+import * as cbor from './cbor'
 import * as connectionContext from './connection-context'
 import * as customRevivables from './custom-revivables'
 import * as identityTests from './identity'
@@ -59,6 +60,7 @@ export const gcTests: Readonly<Record<string, (transport: Transport) => Promise<
 export const standaloneTests: Readonly<Record<string, Readonly<Record<string, () => Promise<void>>>>> = {
   Base64: fns(base64),
   BinaryTransport: fns(binaryTransport),
+  Cbor: fns(cbor),
   ConnectionContext: fns(connectionContext),
   EventPort: fns(eventPort),
   GettingStarted: fns(gettingStarted),

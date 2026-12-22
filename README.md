@@ -59,6 +59,7 @@ for await (const n of await streamData()) {
   - Structured-clone (default for `Window`, `Worker`, [etc...](#transport-modes)) is the fastest transport mode, being able to clone and transfer values to other contexts efficiently.
   - Clone-only structured-clone (automatically negotiated on WebExtension ports/runtimes when supported, or configured with `isJson: false, canTransfer: false` for channels without a transfer list such as `BroadcastChannel`).
   - JSON (default for `WebSocket`, and fallback for WebExtensions when structured clone is unavailable, [etc...](#transport-modes)) supports text-only targets.
+  - CBOR ([`cborTransport`](#binary-channels)) carries what JSON does over a channel that takes bytes, and an `ArrayBuffer` or typed array at its own size instead of a third more.
 
 - **Wide type support**: Support all of the native platform types like `Function`, `Promise`, `ReadableStream`, `Response`, `Map`, `Uint8Array`, and [many more](#supported-types)...
 
@@ -96,12 +97,34 @@ custom transports; set `canTransfer: false` on custom structured-clone channels 
 - **JSON** (
 [WebSocket](https://developer.mozilla.org/en-US/docs/Web/API/WebSocket),
 custom transports with `isJson: true`)
+- **CBOR** (`cborTransport` around a WebSocket or any other channel that carries bytes)
+
+### Binary channels
+
+```ts
+import { cborTransport, expose } from 'osra'
+
+// over a WebSocket, the browser's or one of the `ws` package's on a server
+const remote = await expose<Api>({}, { transport: cborTransport(socket) })
+
+// over anything else that carries bytes, here an FKN room
+const remote = await expose<Api>({}, {
+  transport: cborTransport({
+    emit: bytes => { room.send(bytes) },
+    receive: listener => {
+      room.on(event => { if (event.type === 'bytes') listener(event.message.bytes) })
+    }
+  })
+})
+```
+
+Both ends have to use it. It is made for calls that carry binary data: a 3 MB picture crosses as 3 MB instead of 4. For large lists of plain records, JSON is faster to read and write. A channel may limit the size of a message (an FKN room takes about 196 KB by default), so send anything larger as a `ReadableStream`, one chunk per message.
 
 ## Supported types
 
-Transports use **structured-clone** (with transfer lists on Worker/Window/MessagePort/SharedWorker, or without transfer lists when `canTransfer: false` / structured-clone WebExtension messaging) or **JSON** (WebSocket, JSON WebExtension messaging, custom transports with `isJson: true`). Transfer-only host objects (`TransformStream`, `OffscreenCanvas`, `MediaStreamTrack`, `RTCDataChannel`) require a transfer list; structured-clonable types (`Blob`, `File`, `RegExp`, `ImageBitmap`, `VideoFrame`, `AudioData`) work on any structured-clone transport including `canTransfer: false`.
+Transports use **structured-clone** (with transfer lists on Worker/Window/MessagePort/SharedWorker, or without transfer lists when `canTransfer: false` / structured-clone WebExtension messaging) or **JSON** (WebSocket, JSON WebExtension messaging, custom transports with `isJson: true`). `cborTransport` carries the same types as JSON. Transfer-only host objects (`TransformStream`, `OffscreenCanvas`, `MediaStreamTrack`, `RTCDataChannel`) require a transfer list; structured-clonable types (`Blob`, `File`, `RegExp`, `ImageBitmap`, `VideoFrame`, `AudioData`) work on any structured-clone transport including `canTransfer: false`.
 
-| Type | Clone | JSON | Notes |
+| Type | Clone | JSON, CBOR | Notes |
 |---|---|---|---|
 | JSON primitives, plain objects, arrays | ✅ | ✅ | |
 | `undefined`, `NaN`, `±Infinity` | ✅ | ✅ | |

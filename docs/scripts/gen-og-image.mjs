@@ -96,7 +96,7 @@ const html = `<!doctype html>
     <p>Call functions and send complex types across workers, iframes, WebSockets and extensions, with the types intact.</p>
   </div>
   <div class="pills">
-    <span class="pill">13 kB gzipped</span>
+    <span class="pill">17 kB gzipped</span>
     <span class="pill mint">zero dependencies</span>
     <span class="pill">TypeScript</span>
   </div>

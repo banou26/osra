@@ -25,7 +25,8 @@ The announce is the one message sent with `targetOrigin: '*'` on window transpor
 A freshly created iframe is still on its initial `about:blank` document, and a strictly targeted message to it is dropped by the browser before it ever arrives.\
 The announce carries nothing but the key, name and uuid, everything with data in it goes out with your configured `origin`, and inbound filtering always applies.
 
-When a side goes away it sends `{ type: 'close', remoteUuid }`, and the peer tears that connection down instead of leaving calls pending.
+When a side goes away it sends `{ type: 'close', remoteUuid }`, and the peer tears that connection down instead of leaving calls pending.\
+A side that refuses a peer sends the same. From then on it ignores the peer's addressed announces, which may still be on their way, until one of the two sends a lone one again.
 
 Messages carrying your own `uuid` are ignored, which is what makes broadcast-style channels work without a connection talking to itself.
 

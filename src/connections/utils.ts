@@ -1,6 +1,6 @@
 import type {
   Message, MessageVariant, Uuid,
-  Capable, MessageEventMap
+  Capable, MessageEventMap, MessageEventTarget
 } from '../types.js'
 import type { DefaultRevivableModules, RevivableModule } from '../revivables/index.js'
 import type { Context, Transport } from '../utils/transport.js'
@@ -112,6 +112,9 @@ export type ProtocolContext<
   valueFor: (peer: Context) => Capable<TModules>
   revivableModules: TModules
   connectionContexts: Map<string, ConnectionContext<TModules>>
+  /** Peers this side sent a `close`, since it refused them or ended the connection. A targeted announce of theirs may still be on its
+   *  way, and answering it would start a round that is refused again, without end. So only a lone announce of either side starts one. */
+  dismissedPeers: Set<string>
   getUuid: () => Uuid
   presetRemoteUuid?: Uuid
   /** See `binaryNegotiation`. */
@@ -125,10 +128,9 @@ export type ProtocolContext<
   /** reports an established connection: settles the first-connection promise and feeds iteration, so
    *  a caller sees every realm rather than only the one that happened to connect first */
   addConnection: (ctx: Context, value: Capable<TModules>) => void
-  /** tears down one connection: close to the peer, teardown locally, drop it from tracking */
-  abortConnection: (remoteUuid: Uuid) => void
-  /** true when this uuid was aborted before it was registered, which means refuse the registration */
-  claimPendingAbort: (remoteUuid: Uuid) => boolean
+  /** tears down one connection: close to the peer, teardown locally, drop it from tracking. Named by its event target too, since a
+   *  peer can come back under its uuid, and an `abort()` kept from before is not meant for that connection */
+  abortConnection: (remoteUuid: Uuid, eventTarget: MessageEventTarget<TModules>) => void
   createConnectionEventTarget: () => TypedEventTarget<MessageEventMap<TModules>>
   unregisterSignal?: AbortSignal
 }

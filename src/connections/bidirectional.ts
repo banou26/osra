@@ -41,6 +41,8 @@ export type ConnectionContext<
   type: 'bidirectional'
   eventTarget: MessageEventTarget<TModules>
   connection: BidirectionalConnection<TModules>
+  /** The value of the peer has arrived. Until then it can still refuse. */
+  open: boolean
 }
 
 export type ConnectionRevivableContext<
@@ -142,12 +144,13 @@ export const init = <TModules extends readonly RevivableModule[]>(
 
   const connect = (remoteUuid: Uuid, transport: Transport, peer: Context) => {
     const eventTarget = ctx.createConnectionEventTarget()
-    const context = { ...peer, abort: () => ctx.abortConnection(remoteUuid) }
+    let aborted = false
+    const context = { ...peer, abort: () => { aborted = true; ctx.abortConnection(remoteUuid, eventTarget) } }
     let connection: ReturnType<typeof startBidirectionalConnection<TModules>>
     try {
       // Built BEFORE the connection starts, because starting it sends our value: a factory that calls ctx.abort() has to be observable before the value goes out
       const value = ctx.valueFor(context)
-      if (ctx.claimPendingAbort(remoteUuid)) {
+      if (aborted) {
         ctx.sendMessage({ type: 'close', remoteUuid })
         return
       }
@@ -165,9 +168,13 @@ export const init = <TModules extends readonly RevivableModule[]>(
       ctx.rejectRemoteValue(error)
       return
     }
-    ctx.connectionContexts.set(remoteUuid, { type: 'bidirectional', eventTarget, connection })
+    const connectionContext: ConnectionContext<TModules> = { type: 'bidirectional', eventTarget, connection, open: false }
+    ctx.connectionContexts.set(remoteUuid, connectionContext)
     connection.remoteValue.then(
-      (remoteValue) => ctx.addConnection(context, remoteValue),
+      (remoteValue) => {
+        connectionContext.open = true
+        ctx.addConnection(context, remoteValue)
+      },
       (error) => ctx.rejectRemoteValue(error),
     )
   }
@@ -190,12 +197,13 @@ export const init = <TModules extends readonly RevivableModule[]>(
       const peerSupportsBinary = isValidBinaryProbe(message.binaryProbe)
       const replyWithProbe = ctx.shouldAttachBinaryProbe && (peerSupportsBinary || !ctx.canAutoProbeBinary)
       if (!message.remoteUuid) {
+        ctx.dismissedPeers.delete(message.uuid)
         sendAnnounce(message.uuid, replyWithProbe)
         return
       }
       if (message.remoteUuid !== ctx.getUuid()) return
       // Already-tracked uuid is the normal handshake-echo (peer re-announcing back after our reply), not a collision
-      if (ctx.connectionContexts.has(message.uuid)) return
+      if (ctx.connectionContexts.has(message.uuid) || ctx.dismissedPeers.has(message.uuid)) return
       sendAnnounce(message.uuid, replyWithProbe)
       // For THIS connection only, and decided before it starts so that its `init` already uses it: one server can hold a structured-clone peer and a JSON peer at once
       const transport = ctx.canAutoProbeBinary && peerSupportsBinary
@@ -231,8 +239,13 @@ export const init = <TModules extends readonly RevivableModule[]>(
   let announceDelay = 50
   let announceTimeout: ReturnType<typeof setTimeout> | undefined
   const announce = () => {
-    if (ctx.unregisterSignal?.aborted || ctx.connectionContexts.size > 0) return
-    try { sendAnnounce(undefined, ctx.shouldAttachBinaryProbe, '*') } catch {}
+    const connections = [...ctx.connectionContexts.values()]
+    if (ctx.unregisterSignal?.aborted || connections.some(({ open }) => open)) return
+    // One that has only begun can still be refused, so it does not end this, only pauses it
+    if (connections.length === 0) {
+      ctx.dismissedPeers.clear()
+      try { sendAnnounce(undefined, ctx.shouldAttachBinaryProbe, '*') } catch {}
+    }
     announceTimeout = setTimeout(announce, announceDelay)
     announceDelay = Math.min(announceDelay * 2, 1_000)
   }

@@ -164,6 +164,11 @@ expose(
 )
 ```
 
+A factory that throws refuses the peer as well. Your own `expose()` rejects with that error, unless somebody has connected already.
+
+A refused peer is not gone for good.\
+As long as one of the two sides is still looking for a peer, your factory runs again and can let it in, a few times in the first second and then once or twice a second.
+
 ## Every loop sees every peer
 
 Several `for await` loops over one `expose()` result each get every connection.\

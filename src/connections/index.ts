@@ -110,8 +110,7 @@ export const startConnections = <
   const mergedRevivableModules = mergeRevivableModules<TModules>(configureRevivableModules)
   type MergedModules = typeof mergedRevivableModules
   const connectionContexts = new Map<string, ConnectionContext<MergedModules>>()
-
-  const pendingAborts = new Set<string>()
+  const dismissedPeers = new Set<string>()
 
   const connectionQueue = createConnectionQueue<T>()
 
@@ -126,6 +125,7 @@ export const startConnections = <
   const canTransfer = canTransferTransport(transport)
 
   const sendEnvelope = (message: MessageVariant, targetOrigin: string = origin) => {
+    if (message.type === 'close') dismissedPeers.add(message.remoteUuid)
     const envelope = { [OSRA_KEY]: key, name, uuid, ...message }
     const transferables = canTransfer ? getTransferableObjects(envelope) : []
     try {
@@ -152,22 +152,21 @@ export const startConnections = <
         : value) as Capable<MergedModules>,
     revivableModules: mergedRevivableModules,
     connectionContexts,
+    dismissedPeers,
     getUuid: () => uuid,
     presetRemoteUuid,
     ...binaryNegotiation(_transport, transport),
     sendMessage,
     protocolEventTarget,
     rejectRemoteValue,
-    abortConnection: (remoteUuid: Uuid) => {
+    abortConnection: (remoteUuid, eventTarget) => {
       const connectionContext = connectionContexts.get(remoteUuid)
-      // Raised from inside the value factory, which runs BEFORE the connection is registered
-      if (!connectionContext) { pendingAborts.add(remoteUuid); return }
+      if (connectionContext?.eventTarget !== eventTarget) return
       connectionContexts.delete(remoteUuid)
       sendEnvelope({ type: 'close', remoteUuid })
       runTeardown(connectionContext.connection.revivableContext)
       rejectRemoteValue(new Error('osra: connection aborted'))
     },
-    claimPendingAbort: (remoteUuid) => pendingAborts.delete(remoteUuid),
     addConnection: (ctx, value) => {
       const connection = { value: value as T, context: ctx }
       resolveFirstConnection(connection)

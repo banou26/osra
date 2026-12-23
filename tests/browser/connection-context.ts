@@ -1,12 +1,18 @@
 import { expect } from 'chai'
 
 import type { Connected } from '../../src/index'
+import type { Context } from '../../src/utils/transport'
 
 import { expose, context } from '../../src/index'
+import { OSRA_DEFAULT_KEY, OSRA_KEY } from '../../src/types'
 
 // The per-connection surface. Every case here stands for a defect that shipped once and must not again.
 
 const newPair = () => new MessageChannel()
+
+const pong = { ping: async () => 'pong' }
+
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 
 export const theFactoryBuildsTheValuePerConnection = async () => {
   const { port1, port2 } = newPair()
@@ -119,6 +125,37 @@ export const abortClosesOnlyThatConnection = async () => {
   await expect(remote.ping()).to.eventually.be.rejected
 }
 
+export const anAbortIsNotMeantForALaterConnection = async () => {
+  const { port1, port2 } = newPair()
+  const uuid = globalThis.crypto.randomUUID()
+  const first = new AbortController(), end = new AbortController()
+  const peers = expose(pong, { transport: port1, unregisterSignal: end.signal, connection: ({ context }) => context })
+  const dropped = await expose<typeof pong>({}, { transport: port2, uuid, unregisterSignal: first.signal })
+  const { abort } = await peers
+  abort?.()
+  abort?.()
+  await expect(dropped.ping()).to.eventually.be.rejected
+  first.abort()
+  const remote = await expose<typeof pong>({}, { transport: port2, uuid, unregisterSignal: end.signal })
+  abort?.()
+  await expect(remote.ping()).to.eventually.equal('pong')
+  end.abort()
+}
+
+export const aConnectionCanBeReplacedUnderItsName = async () => {
+  const { port1, port2 } = newPair()
+  const uuid = globalThis.crypto.randomUUID()
+  const first = new AbortController(), end = new AbortController()
+  expose(pong, { transport: port1, unregisterSignal: end.signal })
+  await expose({}, { transport: port2, uuid, unregisterSignal: first.signal })
+  // until neither side calls out any more
+  await wait(100)
+  const next = expose<typeof pong>({}, { transport: port2, uuid, unregisterSignal: end.signal })
+  first.abort()
+  await expect(next.then(remote => remote.ping())).to.eventually.equal('pong')
+  end.abort()
+}
+
 export const abortInsideTheFactoryRefusesTheConnection = async () => {
   const { port1, port2 } = newPair()
   expose(
@@ -150,6 +187,123 @@ export const throwingContextFactoryRejectsBothSidesWithPresetUuids = async () =>
   const client = expose({}, { transport: port2, uuid: b, remoteUuid: a })
   await expect(server).to.eventually.be.rejectedWith('refused by policy')
   await expect(client).to.eventually.be.rejected
+}
+
+const refusals: Record<string, (peer: Context) => typeof pong> = {
+  throws: () => { throw new Error('refused by policy') },
+  aborts: peer => { peer.abort?.(); return pong },
+  abortsRightAfter: peer => { queueMicrotask(() => peer.abort?.()); return pong },
+  offersWhatCannotBeSent: () => ({ get ping(): never { throw new Error('no value') } }),
+}
+
+/** Every way to refuse, for a second. Each side calls out about five times in it, and is answered by the peer each time */
+const expectToComeToRest = async (connect: (transport: MessagePort, unregisterSignal: AbortSignal) => void) => {
+  const end = new AbortController()
+  const asked = Object.fromEntries(Object.entries(refusals).map(([name, refuse]) => {
+    const { port1, port2 } = newPair()
+    const count = { times: 0 }
+    expose(context(peer => { count.times++; return refuse(peer) }), { transport: port1, unregisterSignal: end.signal })
+    connect(port2, end.signal)
+    return [name, count]
+  }))
+  await wait(1_000)
+  end.abort()
+  for (const [name, { times }] of Object.entries(asked)) expect(times, name).to.be.within(2, 30)
+}
+
+export const aRefusedPeerIsNotAskedWithoutEnd = () =>
+  expectToComeToRest((transport, unregisterSignal) => { expose({}, { transport, unregisterSignal }) })
+
+// Up to 0.6.18 a peer greets whoever greets it, also right after it was refused
+export const anOlderPeerIsNotRefusedWithoutEnd = () =>
+  expectToComeToRest(port => {
+    const uuid = globalThis.crypto.randomUUID()
+    const connected = new Set<string>()
+    const announce = (remoteUuid?: string) => port.postMessage({ [OSRA_KEY]: OSRA_DEFAULT_KEY, uuid, type: 'announce', remoteUuid })
+    port.addEventListener('message', ({ data: { type, uuid: peer, remoteUuid } }) => {
+      if (type === 'close') connected.delete(peer)
+      if (type !== 'announce' || (remoteUuid && connected.has(peer))) return
+      announce(peer)
+      if (remoteUuid) connected.add(peer)
+    })
+    port.start()
+    announce()
+  })
+
+export const aYesAfterANoReachesThePeer = async () => {
+  const { port1, port2 } = newPair()
+  // so long on the way that an answer from before the refusal arrives after the next call
+  const slow = (port: MessagePort) =>
+    ({ emit: (message: unknown) => { setTimeout(() => port.postMessage(message), 30) }, receive: port, canTransfer: false })
+  const end = new AbortController()
+  let asked = 0
+  expose(
+    context(() => { if (asked++ === 0) throw new Error('not yet'); return pong }),
+    { transport: slow(port1), unregisterSignal: end.signal },
+  )
+  const connections = expose<typeof pong>({}, { transport: slow(port2), unregisterSignal: end.signal })
+  const answer = (async () => { for await (const remote of connections) return remote.ping() })()
+  await expect(connections).to.eventually.be.rejectedWith('peer closed')
+  await expect(answer).to.eventually.equal('pong')
+  end.abort()
+}
+
+export const callingOutEndsOnceAPeerIsThere = async () => {
+  const { port1, port2 } = newPair()
+  const end = new AbortController()
+  const uuid = globalThis.crypto.randomUUID()
+  let calls = 0, remoteUuid: string | undefined
+  const heard: Record<string, () => void> = {}
+  const next = (what: string) => new Promise<void>(resolve => { heard[what] = resolve })
+  port2.addEventListener('message', ({ data }) => {
+    const call = data.type === 'announce' && !data.remoteUuid
+    if (call) { calls++; remoteUuid = data.uuid }
+    heard[call ? 'call' : data.type]?.()
+  })
+  port2.start()
+  const send = (message: { type: string, data?: unknown }) => port2.postMessage({ [OSRA_KEY]: OSRA_DEFAULT_KEY, uuid, remoteUuid, ...message })
+  const connections = expose({}, { transport: port1, unregisterSignal: end.signal })
+  const connected = (async () => { for await (const _ of connections) return })()
+
+  await next('call')
+  send({ type: 'announce' })
+  await next('init')
+  const begun = calls
+  await wait(200)
+  expect(calls, 'while a connection has begun').to.equal(begun)
+
+  send({ type: 'close' })
+  await next('call')
+  send({ type: 'announce' })
+  send({ type: 'init', data: {} })
+  await connected
+  // past the next timer, which is the last one
+  await wait(600)
+  const there = calls
+  send({ type: 'close' })
+  await wait(1_100)
+  expect(calls, 'after a peer was there').to.equal(there)
+  end.abort()
+}
+
+export const aRefusedPeerCanComeBackUnderItsName = async () => {
+  const { port1, port2 } = newPair()
+  const uuid = globalThis.crypto.randomUUID()
+  const first = new AbortController(), end = new AbortController()
+  let open = true
+  expose(
+    context(() => { if (!open) throw new Error('not yet'); return pong }),
+    { transport: port1, unregisterSignal: end.signal },
+  )
+  // with somebody there, the refusing side does not call out itself
+  await expose({}, { transport: port2, unregisterSignal: end.signal })
+  open = false
+  await expect(expose({}, { transport: port2, uuid, unregisterSignal: first.signal })).to.eventually.be.rejectedWith('peer closed')
+  first.abort()
+  open = true
+  const remote = await expose<typeof pong>({}, { transport: port2, uuid, unregisterSignal: end.signal })
+  await expect(remote.ping()).to.eventually.equal('pong')
+  end.abort()
 }
 
 export const unregisterAbortEndsIteration = async () => {

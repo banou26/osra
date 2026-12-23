@@ -10,6 +10,7 @@ import { BoxBase } from './utils.js'
 import { isTornDown, onTeardownWhileOpen } from '../utils/teardown.js'
 import {
   createRevivableChannel,
+  holdPort,
   postLast,
   unreadError,
   revive as reviveMessagePort,
@@ -92,9 +93,9 @@ export const revive = <T extends BoxedPromise, T2 extends RevivableContext>(
     }
     const settle = () => {
       port.close()
-      removeTeardown?.()
+      release()
     }
-    const removeTeardown = !wireRouted ? undefined : onTeardownWhileOpen(context, () => {
+    const release = !wireRouted ? holdPort(port, context) : onTeardownWhileOpen(context, () => {
       reject(new Error('osra: connection closed'))
       settle()
     })

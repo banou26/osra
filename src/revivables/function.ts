@@ -83,8 +83,8 @@ export const box = <T extends (...args: any[]) => any, T2 extends RevivableConte
     const [returnPort, args] = data
     answer(returnPort, () => value(...(args as Parameters<T>))).catch(report)
   })
-  // Arguments that cannot be read fail their call, as an error of the function does
-  localPort.addEventListener('messageerror', ({ data }) => { answerUnread(data).catch(report) })
+  // Arguments that cannot be read fail their call, as an error of the function does. The caller of a lost one hears it on its own
+  localPort.addEventListener('messageerror', ({ data }) => { if (data) answerUnread(data).catch(report) })
   localPort.start()
 
   return {

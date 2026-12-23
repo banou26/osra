@@ -107,7 +107,7 @@ export const callbackBurstSurvivesReorderingTransport = async () => {
 const REORDER_LIMIT = 2048
 const PENDING_PORT_LIMIT = 1024
 
-type TakenPort = { messages: unknown[], closes: number }
+type TakenPort = { messages: unknown[], lost: number, closes: number }
 
 const boxedPort = (portId: string, synthetic: boolean) => ({
   [OSRA_BOX]: 'revivable',
@@ -122,9 +122,10 @@ const connectWirePeer = async () => {
   const taken: TakenPort[] = []
   const api = {
     take: async (port: MessagePort) => {
-      const entry: TakenPort = { messages: [], closes: 0 }
+      const entry: TakenPort = { messages: [], lost: 0, closes: 0 }
       taken.push(entry)
       port.addEventListener('message', event => { entry.messages.push((event as MessageEvent).data) })
+      port.addEventListener('messageerror', () => { entry.lost++ })
       port.addEventListener('close', () => { entry.closes++ })
       port.start()
     },
@@ -211,21 +212,27 @@ export const reviveOfTombstonedPortIdFiresClose = async () => {
   expect(peer.taken[1]!.messages).to.deep.equal([])
 }
 
-export const reorderOverflowFailsPortClosed = async () => {
+/** Else a port that waits for one message would keep all the others. */
+export const whatManyHaveOvertakenIsLost = async () => {
   const peer = await connectWirePeer()
-  const portId = crypto.randomUUID()
-  await peer.callTake(portId)
-  // seq 0 never arrives: everything buffers until the cap fails the port
-  for (let seq = 1; seq <= REORDER_LIMIT + 1; seq++) peer.sendPortMessage(portId, seq, seq)
-
-  const freshPortId = crypto.randomUUID()
-  await peer.callTake(freshPortId)
-  peer.sendPortMessage(freshPortId, 0, 'alive')
+  const taken = crypto.randomUUID(), untaken = crypto.randomUUID()
+  await peer.callTake(taken)
+  // Number 0 never arrives
+  for (let seq = 1; seq <= REORDER_LIMIT; seq++) for (const portId of [taken, untaken]) peer.sendPortMessage(portId, seq, seq)
+  await peer.callTake(crypto.randomUUID())
   await settle()
+  expect(peer.taken[0]).to.deep.equal({ messages: [], lost: 0, closes: 0 })
 
-  expect(peer.taken[0]!.messages).to.deep.equal([])
-  expect(peer.taken[0]!.closes).to.equal(1)
-  expect(peer.taken[1]!.messages).to.deep.equal(['alive'])
+  for (const portId of [taken, untaken]) peer.sendPortMessage(portId, REORDER_LIMIT + 1, 'one more')
+  peer.sendPortMessage(taken, 0, 'too late')
+  await peer.callTake(untaken)
+  for (let i = 0; i < 50 && !(peer.taken[0]!.messages.length > REORDER_LIMIT && peer.taken[2]?.closes); i++) await settle()
+  expect(peer.taken[0]).to.deep.equal({
+    messages: [...Array.from({ length: REORDER_LIMIT }, (_, i) => i + 1), 'one more'],
+    lost: 1,
+    closes: 0,
+  })
+  expect(peer.taken[2], 'nobody could hear them, so the port is closed').to.deep.equal({ messages: [], lost: 0, closes: 1 })
 }
 
 export const earlyPortMessageBuffersBelowPendingCap = async () => {

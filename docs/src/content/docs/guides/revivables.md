@@ -165,7 +165,8 @@ An `AbortSignal` is revived as the signal of a fresh `AbortController` on the ot
 Aborting the source propagates to the revived signal, and the abort reason goes through the same treatment as any other value.
 
 A signal that was already aborted when sent revives already aborted, synchronously.\
-Otherwise the abort travels as a message, which means that the revived signal will still read `aborted === false` for a short moment after the source aborted.
+Otherwise the abort travels as a message, which means that the revived signal will still read `aborted === false` for a short moment after the source aborted.\
+If that message cannot be read, or [is lost](/guides/lifecycle/#coming-back-to-a-page), the signal aborts all the same, only without your reason.
 
 The other side keeps the signal until it aborts, or until nobody can abort it any more.\
 One long-lived signal passed to every call therefore adds up, and so does a controller that a callback of the same call can reach.\

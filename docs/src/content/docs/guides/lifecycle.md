@@ -92,6 +92,7 @@ Otherwise the abort rejects `expose()` with the error you aborted with.
 - your own value cannot be sent, a circular structure for example
 - the peer's value cannot be revived on your side
 - the peer closes before the handshake finishes, or refuses you
+- the browser lost the peer's first message [while your page was away](#coming-back-to-a-page)
 - your `unregisterSignal` aborts, in which case it rejects with your abort reason
 
 ## Closing
@@ -186,6 +187,21 @@ Streams get cancelled or errored with that same `connection closed` error, and t
 One thing to remember is that a revived `AbortSignal` does not abort when the connection dies, so a remote signal cannot serve as a liveness check.\
 If you need to observe the death of a connection, use your own `unregisterSignal`, or the rejection of a pending call.
 
+## Coming back to a page
+
+When the user leaves a page, a browser may keep it with its workers and its connections, and show it again as it was when they go back.\
+Safari does that with osra's connections open, and loses some of the messages that reach the page just as it is put away.
+
+So when the page is shown again, both sides compare how many messages they have sent and received.\
+Whoever waits for a lost one gets `osra: a message was lost or failed to deserialize` about a second later, on either side: a call, a promise, a read or a write.\
+Everything else goes on, and so does the connection.
+
+Three things to remember:
+
+- When the answer to a call was lost, the call itself has run. Only repeat what is safe to run twice.
+- When an event or a call to a callback was lost, that call fails where it was made. The page itself hears nothing, so if it keeps something up to date that way, let it ask for the current state on a `pageshow` event with `persisted`.
+- A `MessagePort` of your own that you sent over a structured transport is yours alone, so osra cannot tell what it has lost.
+
 ## Errors you might see
 
 | Message | What happened |
@@ -196,5 +212,6 @@ If you need to observe the death of a connection, use your own `unregisterSignal
 | `osra: transport must be able to both emit and receive…` | You passed half a transport. Pair it with a [custom](/guides/custom-transports-and-relays/) `{ emit, receive }`. |
 | `osra: cannot serialize a circular structure…` | Break the cycle, or send the shared part by reference with [`identity()`](/guides/identity-and-transfer/#identity). |
 | `osra: stream exceeded its credit window` | A peer pushed more chunks than it was granted. Usually a hand-rolled implementation of the protocol. |
-| `osra: a chunk failed to deserialize on this platform` | The receiving platform dropped a moved chunk, so the [stream](/guides/revivables/#readablestream) errors instead of silently missing data. |
+| `osra: a message was lost or failed to deserialize` | A message came that this side could not read, in which case `error.cause` says why if it is known, or one never arrived because the page [was away](#coming-back-to-a-page). Whoever waited for it fails, instead of hanging or silently missing data. |
+| `osra: a message was lost` | The peer's first message never arrived because the page [was away](#coming-back-to-a-page), so `expose()` rejects. Connect again. |
 | `osra: Blob is only supported on structured-clone transports…` | Send an `ArrayBuffer` or `Uint8Array` instead, see [supported types](/guides/supported-types/#blob--file). |

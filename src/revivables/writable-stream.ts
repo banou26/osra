@@ -94,42 +94,45 @@ export const revive = <T extends BoxedWritableStream, T2 extends RevivableContex
   const port = reviveMessagePort(value.port, context)
   port.start()
 
-  const pending = new Set<(error: Error) => void>()
-  let dead = false
-  port.addEventListener('close', () => {
-    dead = true
-    const error = new Error('osra: connection closed')
-    for (const reject of [...pending]) reject(error)
-    pending.clear()
-  }, { once: true })
+  let over: { error: unknown } | undefined
+  let reject = (_error: unknown) => {}
+  const end = (error: unknown) => {
+    over ??= { error }
+    reject(error)
+    port.close()
+  }
+  port.addEventListener('close', () => end(new Error('osra: connection closed')), { once: true })
+  // An answer was lost: the chunk may be written or not
+  port.addEventListener('messageerror', event => {
+    postLast(port, { type: 'abort', reason: undefined })
+    end(unreadError(event))
+  })
 
   // The port is shared, so we serialize via a chain - concurrent writes would mis-pair their ack messages.
   let chain: Promise<void> = Promise.resolve()
   const request = (msg: WriteContext): Promise<void> => {
-    const next = chain.then(() => new Promise<void>((resolve, reject) => {
-      if (dead) {
-        reject(new Error('osra: connection closed'))
+    const next = chain.then(() => new Promise<void>((resolve, _reject) => {
+      if (over) {
+        _reject(over.error)
         return
       }
-      const settle = (fn: () => void) => {
-        pending.delete(reject)
-        fn()
-      }
-      pending.add(reject)
+      reject = _reject
       port.addEventListener('message', ({ data }) => {
         if (!data || typeof data !== 'object' || !('type' in data)) return
-        if ((data as { type: string }).type === 'ack') settle(resolve)
-        else if ((data as { type: string }).type === 'err') settle(() => reject(new Error((data as { error: string }).error)))
+        if ((data as { type: string }).type === 'ack') resolve()
+        else if ((data as { type: string }).type === 'err') reject(new Error((data as { error: string }).error))
       }, { once: true })
       try {
         port.postMessage(msg as Msg)
       } catch (error) {
         // A chunk that cannot cross ends the stream here, and the sink over there would never hear of it
         postLast(port, { type: 'abort', reason: error as Capable })
-        settle(() => msg.type === 'abort' ? resolve() : reject(error))
+        if (msg.type === 'abort') resolve()
+        else reject(error)
       }
     }).finally(holdPort(port, context)))
-    chain = next.catch(() => {})
+    // Nothing is asked after a failure or the end
+    chain = next.then(() => { if (msg.type !== 'write') port.close() }, end)
     return next
   }
 

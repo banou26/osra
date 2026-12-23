@@ -78,9 +78,12 @@ export const startBidirectionalConnection = <
     module.init?.(revivableContext)
   }
 
-  const { promise, resolve } = Promise.withResolvers<InitMessage<TModules>['data']>()
+  const { promise, resolve, reject } = Promise.withResolvers<InitMessage<TModules>['data']>()
 
   eventTarget.addEventListener('message', function listener ({ detail }) {
+    // The answer to a check comes after the value of the other side, unless that was lost
+    const { type, ask } = detail as { type: string, ask?: boolean }
+    if (type === 'message-port-check' && !ask) reject(new Error('osra: a message was lost'))
     if (detail.type === 'init') {
       resolve(detail.data)
       eventTarget.removeEventListener('message', listener)
@@ -213,7 +216,12 @@ export const init = <TModules extends readonly RevivableModule[]>(
     }
     if (message.remoteUuid !== ctx.getUuid()) return
     const connection = ctx.connectionContexts.get(message.uuid)
-    if (!connection) return
+    if (!connection) {
+      // It has ended here, and the other side never heard of it
+      const { type, uuid } = message as { type: string, uuid: Uuid }
+      if (type === 'message-port-check') ctx.sendMessage({ type: 'close', remoteUuid: uuid })
+      return
+    }
     connection.eventTarget.dispatchEvent(
       new CustomEvent('message', { detail: message })
     )

@@ -38,7 +38,7 @@ Every message on the wire has the same outer shape:
   [OSRA_KEY]: 'your-key',   // which channel
   uuid: 'sender-uuid',
   name: 'sender-name',      // when set
-  type: 'announce' | 'init' | 'close' | 'message' | 'message-port-close' | 'identity-dispose',
+  type: 'announce' | 'init' | 'close' | 'message' | 'message-port-close' | 'message-port-check' | 'identity-dispose',
   // plus whatever that type carries
 }
 ```
@@ -108,7 +108,21 @@ A port's messages can arrive out of order, and even before the message that crea
 So each side stamps its outgoing port messages with a monotonic `seq`, and the receiver buffers by `seq` and delivers strictly in send order once a handler exists.\
 Neither reordering nor early arrival can drop or reorder a port's stream, which is what the stream protocol below relies on.
 
+A real `MessagePort` keeps its order by itself.\
+The messages osra sends on one carry a `seq` too, so that a missing one is seen when the next one comes.
+
 Three bounds keep a misbehaving peer from growing that state without limit: 2048 messages in a port's reorder buffer, 1024 ports awaiting their handler, and 128 remembered closed ports so late messages cannot resurrect one.
+
+### Lost messages
+
+A browser that keeps a page while the user is elsewhere can lose messages, see [coming back to a page](/guides/lifecycle/#coming-back-to-a-page).\
+So on a `pageshow` with `persisted`, the page sends `{ type: 'message-port-check', ports: [[portId, sent], …], ask: true }` with how many messages it has sent on each port, and the peer answers with its own list.\
+`-1` stands for a port that this side does not have.
+
+A message can also still be on its way, behind others or on a port of its own.\
+So each side looks again every 500 ms, and takes what is missing for lost once nothing has moved for two looks in a row.\
+A port also stops waiting for a message once 2048 later ones are there.\
+The port then hears a `messageerror` in place of the message, as it does for one that came and could not be read, and each kind of value turns that into its own failure.
 
 ## Streams
 
@@ -143,7 +157,9 @@ The wire format stays backward compatible, and negotiation is by field presence 
 
 A boxed stream advertises `credit: true`.\
 A peer that does not see it speaks the older pull protocol instead, one round trip per chunk.\
-Port messages without a `seq` come from a version that predates reordering and are delivered in arrival order.
+Port messages without a `seq` come from a version that predates reordering and are delivered in arrival order.\
+A real port that comes without an `id` is one of your own, or from a version that does not know the check, and stays out of it.\
+Such a version does not answer one either, so with it whoever waits for a lost message keeps waiting.
 
 That matters more than it looks.\
 Two contexts in one app can be built at different times, against different osra versions, and still have to talk.

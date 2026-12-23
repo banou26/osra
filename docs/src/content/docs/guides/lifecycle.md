@@ -150,6 +150,8 @@ worker.terminate()
 
 Give each worker a controller of its own, because a signal that outlives the worker keeps its connection in memory.
 
+The same goes for an iframe that you remove from the page, and for a window that closes: neither can tell you that it is gone.
+
 Note: keep a reference to the worker, or to anything you got from it, for as long as it may call you.\
 Firefox collects a worker that nobody holds, and only a pending call makes osra hold it for you.
 

@@ -174,7 +174,8 @@ export const isWebExtensionOnMessage = (value: unknown): value is WebExtOnMessag
 export const isWindow = (value: unknown): value is Window => {
   if (!value || typeof value !== 'object') return false
   try {
-    return 'window' in value && value.window === value
+    // Chromium answers null for the `window` of another site's frame that has left the document, and still says whether it is closed
+    return 'window' in value && (value.window === value || ('closed' in value && typeof value.closed === 'boolean'))
   } catch {
     // Cross-origin Window access can throw SecurityError - fall back to a shape probe over properties that don't trigger the security check
     try {

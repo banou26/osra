@@ -1,6 +1,7 @@
 import { expect } from 'chai'
 
-import { cborTransport, expose, context } from '../../src/index'
+import { cborTransport, expose, context, sendOsraMessage, OSRA_DEFAULT_KEY, OSRA_KEY } from '../../src/index'
+import { isWindow } from '../../src/utils/type-guards'
 
 // Platform transports the parameterized matrix can't cover: a real SharedWorker and real WebSockets.
 
@@ -116,6 +117,22 @@ export const webSocketCbor = async () => {
     socketA.close()
     socketB.close()
   }
+}
+
+// the test server answers to both names, and they are two sites to a browser
+export const aFrameOfAnotherSiteThatIsGoneIsStillAWindow = async () => {
+  const iframe = document.createElement('iframe')
+  iframe.src = `http://127.0.0.1:${location.port}/package.json`
+  const loaded = new Promise((resolve) => { iframe.addEventListener('load', resolve, { once: true }) })
+  document.body.appendChild(iframe)
+  await loaded
+  const gone = iframe.contentWindow as Window
+  expect(() => 'name' in gone, 'it is of another site').to.throw()
+  iframe.remove()
+  expect(gone.closed).to.equal(true)
+  expect(isWindow(gone)).to.equal(true)
+  // like `postMessage`, which does nothing there
+  sendOsraMessage(gone, { [OSRA_KEY]: OSRA_DEFAULT_KEY, type: 'announce', uuid: globalThis.crypto.randomUUID() })
 }
 
 // srcdoc inherits this page's origin, so the observed value is a real origin rather than an opaque one.

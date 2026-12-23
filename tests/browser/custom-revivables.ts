@@ -185,6 +185,31 @@ const boomModule = {
 const withBoom = <TDefaults extends readonly RevivableModule[]>(defaults: TDefaults) =>
   [boomModule, ...defaults] as const
 
+/** Read as a clean end, it would pass for the whole stream. */
+export const aLostChunkBeforeTheEndErrorsTheStream = async (transport: Transport) => {
+  const value = {
+    stream: () => new ReadableStream<string | Boom>({
+      start(controller) {
+        controller.enqueue('first')
+        controller.enqueue(new Boom())
+        controller.close()
+      },
+    }),
+  }
+  expose(value, { transport, revivableModules: withBoom })
+
+  const remote = await expose<typeof value, ReturnType<typeof withBoom>>(
+    {},
+    { transport, revivableModules: withBoom },
+  )
+
+  const reader = (await remote.stream()).getReader()
+  // the end has to arrive while the first chunk still waits
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect((await reader.read()).value).to.equal('first')
+  await expect(reader.read()).to.be.rejectedWith(/failed to deserialize/)
+}
+
 export const aRevivingChunkThatThrowsErrorsTheStream = async (transport: Transport) => {
   const value = {
     boomStream: () => new ReadableStream<Boom>({

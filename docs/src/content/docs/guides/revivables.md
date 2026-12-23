@@ -114,10 +114,11 @@ Unlike [async generators](#async-generators), streams pipeline: the receiving si
 The window starts at 8 chunks and adapts between 2 and 64 to target around 4 MiB of data in flight.\
 This means that streams of small chunks get a deep window while streams of large chunks keep a shallow one. Chunks whose size cannot be measured, like plain objects or `Map`s, keep the window at 8.
 
-Two consequences worth knowing about:
+Three consequences worth knowing about:
 
 - The source starts being read as soon as the stream is revived, up to that first window, even before your first `read()` call.
 - Calling `cancel(reason)` on the revived stream cancels the source stream with the reason intact.
+- Cancel a stream you no longer need. If you only drop it, its source can stay open until the connection ends.
 
 One thing to remember is that a stream locks the moment you send it, because osra calls `getReader()` at send time, even if the other side never reads.\
 This means that sending the same `ReadableStream` twice will throw, and so will sending a `Request` or `Response` whose body already went out.
@@ -162,6 +163,10 @@ Aborting the source propagates to the revived signal, and the abort reason goes 
 
 A signal that was already aborted when sent revives already aborted, synchronously.\
 Otherwise the abort travels as a message, which means that the revived signal will still read `aborted === false` for a short moment after the source aborted.
+
+The other side keeps the signal until it aborts, or until nobody can abort it any more.\
+One long-lived signal passed to every call therefore adds up, and so does a controller that a callback of the same call can reach.\
+Give each call a controller of its own, and abort it once the call is over.
 
 One thing to note is that a connection teardown does not abort revived signals, so a remote signal cannot be used as a liveness check.\
 Use the `unregisterSignal` option or the rejection of your pending calls instead, see [errors and lifecycle](/guides/lifecycle/).

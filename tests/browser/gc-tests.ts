@@ -491,6 +491,26 @@ export const aStoppedConnectionFreesWhatItsListenersReach = async (_transport: T
   expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
 }
 
+/** An open write or signal is held by its connection, which nothing holds once the other side is gone. The browsers keep a
+ *  stream with an open read themselves. */
+export const aStoppedConnectionFreesWhatIsOpen = async (_transport: Transport) => {
+  const player = await keptOnceStopped(async (here, there) => {
+    const never = new AbortController()
+    const api = {
+      sink: async () => new WritableStream<number>({ write: () => new Promise(() => {}) }),
+      signal: async () => never.signal,
+    }
+    expose(api, { transport: there })
+    const remote = await expose<typeof api>({}, { transport: here })
+    const player = { signal: await remote.signal() }
+    player.signal.addEventListener('abort', () => player)
+    void (await remote.sink()).getWriter().write(1).then(() => player)
+    return player
+  })
+  await __osraForceGc()
+  expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
+}
+
 /** What cleans up after a revived event target stays with the connection, so it must not reach the listeners of the user. */
 export const aDroppedEventTargetIsFreedAfterItsConnectionEnded = async (_transport: Transport) => {
   const { port1, port2 } = new MessageChannel()
@@ -518,30 +538,131 @@ export const aDroppedEventTargetIsFreedAfterItsConnectionEnded = async (_transpo
 export const anOpenAnswerSurvivesACollection = async (transport: Transport) => {
   const open: Array<(value: string) => void> = []
   const later = () => new Promise<string>(resolve => { open.push(resolve) })
+  const stream = () => new ReadableStream<Uint8Array>({
+    start: async controller => {
+      controller.enqueue(new TextEncoder().encode('first, then '))
+      controller.enqueue(new TextEncoder().encode(await later()))
+      controller.close()
+    },
+  })
+  const textOf = async (stream: ReadableStream<Uint8Array>) => {
+    const reader = stream.getReader()
+    for (let text = ''; ;) {
+      const { value, done } = await reader.read()
+      if (done) return text
+      text += new TextDecoder().decode(value)
+    }
+  }
   const api = {
     call: later,
     give: async () => ({ later: later() }),
     take: async (value: { later: Promise<string> }) => value.later,
+    stream: async () => stream(),
+    response: async () => new Response(stream()),
+    read: async (stream: ReadableStream<Uint8Array>) => textOf(stream),
+    sink: async () => new WritableStream<string>({ write: async () => { await later() } }),
+    wait: (signal: AbortSignal) => new Promise<never>((_, reject) => { signal.addEventListener('abort', () => { reject(signal.reason) }) }),
     settle: async () => { for (const resolve of open.splice(0)) resolve('arrived') },
   }
   expose(api, { transport })
   const remote = await expose<typeof api>({}, { transport })
   const answers: string[] = []
   const note = (what: string) => (value: string) => { answers.push(`${what} ${value}`) }
+  const controller = new AbortController()
   void remote.call().then(note('call'))
   await remote.give().then(({ later }) => { void later.then(note('given')) })
   void remote.take({ later: later() }).then(note('taken'))
+  void remote.stream().then(textOf).then(note('read'))
+  void remote.response().then(response => response.text()).then(note('response'))
+  void remote.read(stream()).then(note('sent stream'))
+  void remote.sink().then(sink => sink.getWriter().write('x')).then(() => { note('write')('arrived') })
+  void remote.wait(controller.signal).catch(error => { note('signal')(error.message) })
+  void remote.wait(AbortSignal.any([controller.signal])).catch(error => { note('derived signal')(error.message) })
   await new Promise(resolve => setTimeout(resolve, 50))
   await __osraForceGc()
+  controller.abort(new Error('arrived'))
   await remote.settle()
   await new Promise(resolve => setTimeout(resolve, 100))
-  expect(answers.sort()).to.deep.equal(['call arrived', 'given arrived', 'taken arrived'])
+  expect(answers.sort()).to.deep.equal([
+    'call arrived', 'derived signal arrived', 'given arrived', 'read first, then arrived', 'response first, then arrived',
+    'sent stream first, then arrived', 'signal arrived', 'taken arrived', 'write arrived',
+  ])
+}
+
+/** A stream that its user has dropped tells the other side, however silent that is: only a read or write that still waits keeps
+ *  one, a released read included. A browser keeps the MessagePort of a transport that transfers, so nothing can tell there. */
+export const aDroppedStreamCancelsItsSource = async (transport: Transport) => {
+  if (canTransferTransport(transport)) return
+  const cancelled: string[] = []
+  const api = {
+    stream: async (name: string, chunks: number) => new ReadableStream<number>({
+      start: controller => { for (let i = 0; i < chunks; i++) controller.enqueue(i) },
+      cancel: () => { cancelled.push(name) },
+    }),
+    sink: async () => new WritableStream<number>({ abort: () => { cancelled.push('written once') } }),
+  }
+  expose(api, { transport })
+  const remote = await expose<typeof api>({}, { transport })
+  const reader = await (async () => {
+    await remote.stream('unread', 0)
+    await remote.stream('unread, with data', 3)
+    await (await remote.stream('read once', 1)).getReader().read()
+    await (await remote.sink()).getWriter().write(1)
+    const reader = (await remote.stream('cancelled', 0)).getReader()
+    void reader.read()
+    await reader.cancel()
+    return new WeakRef(reader)
+  })()
+  await __osraForceGc()
+  expect(cancelled.sort()).to.deep.equal(['cancelled', 'read once', 'unread', 'unread, with data', 'written once'])
+  expect(reader.deref() === undefined, 'a cancelled read is over').to.equal(true)
+}
+
+/** The other side keeps a signal for as long as it can abort, and no longer: an app makes one for each request. */
+export const aSignalIsKeptWhileItCanAbort = async (transport: Transport) => {
+  const revived: WeakRef<AbortSignal>[] = []
+  const api = { hear: async (signal: AbortSignal) => { revived.push(new WeakRef(signal)) } }
+  expose(api, { transport })
+  const remote = await expose<typeof api>({}, { transport })
+  const held: { controller?: AbortController } = { controller: new AbortController() }
+  await (async () => { await remote.hear(held.controller!.signal) })()
+  await __osraForceGc()
+  expect(revived[0]!.deref() === undefined, 'it can still abort').to.equal(false)
+  held.controller = undefined
+  await __osraForceGc()
+  expect(revived[0]!.deref() === undefined, 'nobody can abort it any more').to.equal(true)
+}
+
+/** A peer up to 0.6.18 never says when nobody can abort a signal any more, and each of its requests brings one. */
+export const aSignalOfAnOlderPeerIsNotKept = async (_transport: Transport) => {
+  const { port1, port2 } = new MessageChannel()
+  const json = (port: MessagePort): Transport => ({
+    isJson: true,
+    emit: message => { port.postMessage(JSON.stringify(message).replaceAll('"ends":true', '"ends":false')) },
+    receive: listener => {
+      port.addEventListener('message', ({ data }) => { listener(JSON.parse(data), {}) })
+      port.start()
+    },
+  })
+  const revived: WeakRef<AbortSignal>[] = []
+  const api = { hear: async (signal: AbortSignal) => { revived.push(new WeakRef(signal)) } }
+  expose(api, { transport: json(port1) })
+  const remote = await expose<typeof api>({}, { transport: json(port2) })
+  const controller = new AbortController()
+  await (async () => { await remote.hear(controller.signal) })()
+  await __osraForceGc()
+  expect(controller.signal.aborted, 'its source is still here').to.equal(false)
+  expect(revived[0]!.deref() === undefined, 'nothing holds the signal').to.equal(true)
 }
 
 export const gc = {
   anOpenAnswerSurvivesACollection,
+  aDroppedStreamCancelsItsSource,
+  aSignalIsKeptWhileItCanAbort,
+  aSignalOfAnOlderPeerIsNotKept,
   aStoppedConnectionFreesWhatItsFunctionsReach,
   aStoppedConnectionFreesWhatItsListenersReach,
+  aStoppedConnectionFreesWhatIsOpen,
   aDroppedEventTargetIsFreedAfterItsConnectionEnded,
   droppedRelayedPortClosesTheSenderSide,
   closingARevivedPortClosesTheSenderSide,

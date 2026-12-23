@@ -677,6 +677,19 @@ export const userAbortSignalErrorReason = async (transport: Transport) => {
   expect((abortedReason as Error).message).to.equal('abort cause')
 }
 
+export const userAbortSignalPassedTwice = async (transport: Transport) => {
+  const controller = new AbortController()
+  const value = { first: controller.signal, second: controller.signal }
+  expose(value, { transport })
+
+  const { first, second } = await expose<typeof value>({}, { transport })
+  controller.abort(new Error('abort cause'))
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  expect(first.reason?.message).to.equal('abort cause')
+  expect(second.reason?.message).to.equal('abort cause')
+}
+
 export const userHeadersDirect = async (transport: Transport) => {
   const _headers = new Headers({ 'X-A': '1', 'X-B': '2' })
   const value = { headers: _headers }
@@ -1237,6 +1250,35 @@ export const userReadableStreamSourceErrorPropagates = async (transport: Transpo
   await expect(reader.read()).to.be.rejectedWith(/source exploded/)
 }
 
+export const userReadableStreamKeepsTheChunkOfAReleasedRead = async (transport: Transport) => {
+  let deliver!: () => void
+  const released = new Promise<void>(resolve => { deliver = resolve })
+  let calls = 0
+  const value = {
+    stream: new ReadableStream<string>({
+      async pull(controller) {
+        await released
+        if (calls++) controller.error(new Error('source exploded'))
+        else controller.enqueue('late')
+      },
+    }),
+  }
+  expose(value, { transport })
+
+  const { stream } = await expose<typeof value>({}, { transport })
+  const first = stream.getReader()
+  const read = first.read()
+  first.releaseLock()
+  await expect(read).to.be.rejectedWith(TypeError)
+  deliver()
+  // the chunk and the error have to arrive while nobody reads
+  await new Promise(resolve => setTimeout(resolve, 50))
+
+  const reader = stream.getReader()
+  expect((await reader.read()).value).to.equal('late')
+  await expect(reader.read()).to.be.rejectedWith(/source exploded/)
+}
+
 export const userReadableStreamBackpressure = async (transport: Transport) => {
   let produced = 0
   const stream = new ReadableStream<Uint8Array>({
@@ -1249,6 +1291,9 @@ export const userReadableStreamBackpressure = async (transport: Transport) => {
   expose(value, { transport })
 
   const { stream: revived } = await expose<typeof value>({}, { transport })
+  // it runs ahead before anybody reads, so that the first read finds a chunk; 1 is the source's own queue
+  for (let i = 0; i < 100 && produced <= 1; i++) await new Promise(resolve => setTimeout(resolve, 20))
+  expect(produced).to.be.greaterThan(1)
   const reader = revived.getReader()
   for (let i = 0; i < 5; i++) await reader.read()
   await new Promise(resolve => setTimeout(resolve, 200))
@@ -1396,6 +1441,7 @@ export const base = {
   userPromiseRejected,
   userPromiseRejectedWithString,
   userAbortSignalErrorReason,
+  userAbortSignalPassedTwice,
   userHeadersDirect,
   userArrayBufferEmpty,
   userTypedArrayEmpty,
@@ -1428,6 +1474,7 @@ export const base = {
   userRegisteredSymbol,
   userNonFinitePrimitives,
   userReadableStreamSourceErrorPropagates,
+  userReadableStreamKeepsTheChunkOfAReleasedRead,
   userReadableStreamBackpressure,
   userReadableStreamObjectBackpressure,
   userBlobArg,

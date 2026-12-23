@@ -4,11 +4,12 @@ import type { BoxedMessagePort } from './message-port.js'
 
 import { BoxBase } from './utils.js'
 import { recursiveBox, recursiveRevive } from './index.js'
+import { trackGc } from '../utils/gc-tracker.js'
 import { onTeardown } from '../utils/teardown.js'
 import {
   createRevivableChannel,
+  holdPort,
   revive as reviveMessagePort,
-  AnyPort,
 } from './message-port.js'
 
 export const type = 'abortSignal' as const
@@ -16,10 +17,10 @@ export const type = 'abortSignal' as const
 /** Never claims a primitive, so the walker can skip this module for primitive leaves. */
 export const objectsOnly = true
 
-type AbortMessage = {
-  type: 'abort'
-  reason?: Capable
-}
+type AbortMessage =
+  | { type: 'abort', reason?: Capable }
+  /** Nobody can abort the signal any more. A peer up to 0.6.18 neither sends nor knows it. */
+  | { type: 'end' }
 
 export type BoxedAbortSignal =
   & BoxBaseType<typeof type>
@@ -29,13 +30,12 @@ export type BoxedAbortSignal =
     /** Absent when the signal was already aborted at box time - the reason
      *  rides the wrapper and no live channel is needed. */
     port?: BoxedMessagePort<AbortMessage>
+    /** This side will say when nobody can abort the signal any more, so the other may keep it until then. */
+    ends?: true
   }
 
 export const isType = (value: unknown): value is AbortSignal =>
   value instanceof AbortSignal
-
-// Pins the revived port while the revived signal is reachable - a GC of it would silently sever abort propagation.
-const revivedPortPins = new WeakMap<AbortSignal, AnyPort<AbortMessage>>()
 
 export const box = <T extends AbortSignal, T2 extends RevivableContext>(
   value: T,
@@ -53,15 +53,22 @@ export const box = <T extends AbortSignal, T2 extends RevivableContext>(
 
   const { localPort, boxedRemote } = createRevivableChannel<AbortMessage>(context)
 
-  const onSourceAbort = () => {
-    localPort.postMessage({ type: 'abort', reason: value.reason as Capable })
+  // No function here may mention `value`: the connection would hold it, and it would never be collected
+  const source = new WeakRef(value)
+  const finish = (message: AbortMessage) => {
+    localPort.postMessage(message)
     localPort.close()
     removeTeardown()
+    untrack()
   }
+  // Node gives only the first listener of a signal a `currentTarget`
+  const onSourceAbort = ({ target }: Event) =>
+    finish({ type: 'abort', reason: (target as AbortSignal).reason as Capable })
   const removeTeardown = onTeardown(context, () => {
-    value.removeEventListener('abort', onSourceAbort)
+    source.deref()?.removeEventListener('abort', onSourceAbort)
     localPort.close()
   })
+  const untrack = trackGc(value, () => finish({ type: 'end' }), context)
   value.addEventListener('abort', onSourceAbort, { once: true })
 
   return {
@@ -70,6 +77,7 @@ export const box = <T extends AbortSignal, T2 extends RevivableContext>(
     aborted: false,
     reason: undefined,
     port: boxedRemote,
+    ends: true,
   }
 }
 
@@ -85,16 +93,14 @@ export const revive = <T extends BoxedAbortSignal, T2 extends RevivableContext>(
   }
 
   const port = reviveMessagePort(value.port, context)
-  revivedPortPins.set(controller.signal, port)
-  port.start()
-
+  // A listener hangs on the signal alone, so it is kept for as long as it can abort. A peer up to 0.6.18 never says when that is over
+  const release = value.ends ? holdPort(port, context) : () => {}
   port.addEventListener('message', ({ data: message }) => {
-    if (message.type === 'abort') {
-      controller.abort(message.reason)
-      revivedPortPins.delete(controller.signal)
-      port.close()
-    }
+    if (message.type === 'abort') controller.abort(message.reason)
+    release()
+    port.close()
   })
+  port.start()
 
   return controller.signal
 }

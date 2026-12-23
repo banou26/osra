@@ -6,6 +6,7 @@ import { BoxBase } from './utils.js'
 import { isInTransfer, forceTransfer } from './transfer.js'
 import {
   createRevivableChannel,
+  holdPort,
   revive as reviveMessagePort,
   BoxedMessagePort,
   AnyPort
@@ -123,20 +124,17 @@ const byteLength = (value: unknown): number | undefined =>
   : typeof Blob !== 'undefined' && value instanceof Blob ? value.size
   : undefined
 
-const reviveCredit = (port: AnyPort<Msg>): ReadableStream => {
+const reviveCredit = (port: AnyPort<Msg>, context: RevivableContext): ReadableStream => {
   let done = false
   let outstanding = 0
   let averageChunkBytes: number | undefined
   // Pipelined chunks wait here, not in the controller queue - controller.error discards queued chunks, and an early error must not eat delivered data
   const buffered: unknown[] = []
-  let ended = false
-  let errored = false
-  let pendingError: unknown
-  let waiter: {
-    controller: ReadableStreamDefaultController<unknown>
-    resolve: () => void
-    reject: (error: unknown) => void
-  } | undefined
+  /** Closes or errors the stream once the chunks before it are read. The first one counts: a chunk that failed to
+   *  deserialize and then a clean 'end' is an error, never a silently truncated stream. */
+  let end: (() => void) | undefined
+  /** Settles the open read. */
+  let waiter: (() => void) | undefined
 
   // Unmeasurable chunk types (plain objects, Maps, ...) stay at the initial window - jumping to MAX with zero byte accounting is how memory blows up
   const targetWindow = () =>
@@ -148,37 +146,39 @@ const reviveCredit = (port: AnyPort<Msg>): ReadableStream => {
   const topUp = () => {
     const target = targetWindow()
     const ahead = outstanding + buffered.length
-    if (ahead > target / 2) return
+    if (end || ahead > target / 2) return
     const n = target - ahead
     outstanding += n
     port.postMessage({ type: 'credit', n })
   }
 
-  const finishClose = () => {
+  const settle = () => {
+    waiter?.()
+    waiter = undefined
+  }
+
+  const endOnceRead = (controller: ReadableStreamDefaultController) => {
+    // Below 0 a chunk waits in the controller's own queue, its read was released meanwhile: an error would discard it
+    if (!end || done || buffered.length || controller.desiredSize! < 0) return
     done = true
+    end()
+    settle()
     queueMicrotask(() => port.close())
   }
 
-  const fail = (error: unknown) => {
-    errored = true
-    pendingError = error
-    if (!waiter || buffered.length) return
-    const w = waiter
-    waiter = undefined
-    finishClose()
-    w.reject(error)
-  }
-
   return new ReadableStream({
-    start: () => {
+    start: (controller) => {
+      const endWith = (how: () => void) => {
+        end ??= how
+        endOnceRead(controller)
+      }
+      const fail = (error: unknown) => endWith(() => controller.error(error))
       port.addEventListener('message', ({ data }) => {
-        if (data instanceof Promise || !('type' in data)) return
+        if (done || data instanceof Promise || !('type' in data)) return
         if (data.type === 'chunk') {
-          if (done) return
           if (outstanding <= 0) {
             buffered.length = 0
             fail(new Error('osra: stream exceeded its credit window'))
-            queueMicrotask(() => port.close())
             return
           }
           outstanding--
@@ -187,66 +187,40 @@ const reviveCredit = (port: AnyPort<Msg>): ReadableStream => {
             averageChunkBytes = averageChunkBytes === undefined ? size : averageChunkBytes * 0.875 + size * 0.125
           }
           if (waiter) {
-            const w = waiter
-            waiter = undefined
-            w.controller.enqueue(data.value)
-            w.resolve()
+            controller.enqueue(data.value)
+            settle()
           } else buffered.push(data.value)
-        } else if (data.type === 'end') {
-          if (done) return
-          ended = true
-          if (!waiter || buffered.length) return
-          const w = waiter
-          waiter = undefined
-          finishClose()
-          w.controller.close()
-          w.resolve()
-        } else if (data.type === 'error') {
-          if (done) return
-          fail(data.error)
-        }
+        } else if (data.type === 'end') endWith(() => controller.close())
+        else if (data.type === 'error') fail(data.error)
       })
-      port.addEventListener('messageerror', () => {
-        if (done) return
-        fail(new Error('osra: a chunk failed to deserialize on this platform'))
-      })
-      port.addEventListener('close', () => {
-        if (done || ended || errored) return
-        fail(new Error('osra: connection closed'))
-      }, { once: true })
+      port.addEventListener('messageerror', () => fail(new Error('osra: a chunk failed to deserialize on this platform')))
+      port.addEventListener('close', () => fail(new Error('osra: connection closed')), { once: true })
+      topUp()
     },
     pull: (controller) => {
-      if (done) return
-      if (buffered.length) {
-        controller.enqueue(buffered.shift())
-        if (!ended && !errored) topUp()
-        return
-      }
-      // errored before ended: a messageerror-dropped chunk followed by a clean 'end' must
-      // surface as an error, never as a silently truncated stream
-      if (errored) {
-        finishClose()
-        return Promise.reject(pendingError)
-      }
-      if (ended) {
-        finishClose()
-        controller.close()
-        return
-      }
+      const hasChunk = buffered.length > 0
+      if (hasChunk) controller.enqueue(buffered.shift())
+      endOnceRead(controller)
       topUp()
-      return new Promise<void>((resolve, reject) => { waiter = { controller, resolve, reject } })
+      if (hasChunk || done) return
+      const release = holdPort(port, context)
+      return new Promise<void>(resolve => {
+        waiter = () => {
+          release()
+          resolve()
+        }
+      })
     },
     cancel: (reason) => {
       done = true
       buffered.length = 0
-      const w = waiter
-      waiter = undefined
-      w?.resolve()
+      settle()
       port.postMessage({ type: 'cancel', reason: reason as Capable })
       // Defer close so the cancel message dispatches before tear-down.
       queueMicrotask(() => port.close())
     },
-  })
+    // No queue of its own, so that `pull` means that somebody reads: a stream dropped unread is not held, and cancels its source
+  }, { highWaterMark: 0 })
 }
 
 const revivePull = (port: AnyPort<Msg>): ReadableStream => {
@@ -301,7 +275,7 @@ export const revive = <T extends BoxedReadableStream, T2 extends RevivableContex
   const port = reviveMessagePort(value.port, context)
   port.start()
   // A box that doesn't advertise credit (osra <= 0.5.5) cancels on any unknown message, so it must only ever be spoken to in pull
-  return (value.credit ? reviveCredit(port) : revivePull(port)) as T[UnderlyingType]
+  return (value.credit ? reviveCredit(port, context) : revivePull(port)) as T[UnderlyingType]
 }
 
 const typeCheck = () => {

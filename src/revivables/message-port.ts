@@ -450,6 +450,11 @@ export const createRevivableChannel = <T extends Capable>(
   }
 }
 
+/** Has the connection hold a revived `port` until the returned function runs, for whoever waits on it. It holds one that came over
+ *  the wire weakly otherwise, so that a value nobody uses any more closes. The browser holds a MessagePort itself. */
+export const holdPort = <T>(port: AnyPort<T>, context: RevivableContext): (() => void) =>
+  port instanceof EventPort ? onTeardown(context, () => port.close()) : () => {}
+
 const reviveViaPortId = <T extends Capable>(
   portId: Uuid,
   context: RevivableContext,

@@ -238,6 +238,23 @@ export const callAfterTeardownRejectsWithoutLockingItsArguments = async () => {
   expect(argument.locked, 'a refused call must not consume its arguments').to.equal(false)
 }
 
+// Boxing the arguments runs the getters of the app, so one of them can end the connection its own call is made on.
+export const callWhoseArgumentEndsTheConnectionRejects = async () => {
+  const { port1, port2 } = new MessageChannel()
+  const value = { take: async (_argument: { last: number }) => 'ok' }
+  expose(value, { transport: port1 })
+
+  const controller = new AbortController()
+  const remote = await expose<typeof value>({}, { transport: port2, unregisterSignal: controller.signal })
+  const call = remote.take({
+    get last() {
+      controller.abort()
+      return 1
+    },
+  })
+  await expect(call).to.eventually.be.rejectedWith(/connection closed/)
+}
+
 export const malformedInitRejects = async () => {
   const { port1, port2 } = new MessageChannel()
   port2.start()

@@ -127,6 +127,8 @@ Three things clean up after themselves.
 
 **Ports.** Closing one tells the peer, which closes its end.\
 Each connection has a `FinalizationRegistry` as the backstop for a port nobody bothered to close, and it goes with its connection.\
+A port with something open on it is held until that is over: a pending read or write, or a signal that can still abort.\
+`tee()` and a pipe nearly always have a read pending, and one you released still counts until its chunk comes, so cancel such a stream rather than drop it.\
 A relayed port you send on through osra keeps its tunnel until either end closes or the connection ends. Send it through osra rather than a raw `postMessage`: osra cannot see a raw transfer, so the collected local wrapper closes the tunnel. Firefox keeps an open port alive while its peer is, so there only a close or the connection's end releases it.
 
 **Identities and proxies.** When a value sent with `identity()` is collected, its owner sends `identity-dispose` so the peer drops its cached copy, and a peer that had passed that value further along tells its own peer in turn, so a chain of contexts unwinds from the origin outward.\

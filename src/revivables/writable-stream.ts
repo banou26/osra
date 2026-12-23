@@ -6,6 +6,7 @@ import { BoxBase } from './utils.js'
 import { isInTransfer, forceTransfer } from './transfer.js'
 import {
   createRevivableChannel,
+  holdPort,
   revive as reviveMessagePort,
   BoxedMessagePort,
 } from './message-port.js'
@@ -116,7 +117,7 @@ export const revive = <T extends BoxedWritableStream, T2 extends RevivableContex
         else if ((data as { type: string }).type === 'err') settle(() => reject(new Error((data as { error: string }).error)))
       }, { once: true })
       port.postMessage(msg as Msg)
-    }))
+    }).finally(holdPort(port, context)))
     chain = next.catch(() => {})
     return next
   }

@@ -50,6 +50,7 @@ export const transportTests: Readonly<Record<string, Readonly<Record<string, (tr
     userModuleReplacesMessagePort: customRevivables.userModuleReplacesMessagePort,
     callArgsAreWalkedOnce: customRevivables.callArgsAreWalkedOnce,
     aRevivingChunkThatThrowsErrorsTheStream: customRevivables.aRevivingChunkThatThrowsErrorsTheStream,
+    aLostChunkBeforeTheEndErrorsTheStream: customRevivables.aLostChunkBeforeTheEndErrorsTheStream,
   },
 }
 

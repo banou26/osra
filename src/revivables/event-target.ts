@@ -2,6 +2,7 @@ import { BoxBase, type RevivableContext } from './utils.js'
 import { identity } from './identity.js'
 import { box as boxFunction, revive as reviveFunction } from './function.js'
 import { trackGc } from '../utils/gc-tracker.js'
+import { onTeardown } from '../utils/teardown.js'
 
 export const type = 'eventTarget' as const
 
@@ -12,38 +13,57 @@ type ListenerOpts = boolean | { capture?: boolean, once?: boolean, passive?: boo
 
 export const isType = (value: unknown): value is EventTarget => value instanceof EventTarget
 
+// The platform calls a listener and leaves the promise that one from the other side gives. Its error, for example of a listener that
+// throws over there, would end a node process. One for each listener, so that adding it twice stays one.
+const reportingListeners = new WeakMap<EventListener, EventListener>()
+const reporting = (listener: EventListener): EventListener => {
+  let own = reportingListeners.get(listener)
+  if (!own) {
+    own = async event => {
+      try { await listener(event) }
+      catch (error) { globalThis.reportError?.(error) }
+    }
+    reportingListeners.set(listener, own)
+  }
+  return own
+}
+
 export const box = <T extends EventTarget, T2 extends RevivableContext>(value: T, context: T2) => {
   const added: { eventType: string, listener: EventListener, capture: boolean }[] = []
   const captureOf = (options?: ListenerOpts) =>
     typeof options === 'boolean' ? options : !!options?.capture
+  let removeTeardown: (() => void) | undefined
+  const removeAll = () => {
+    removeTeardown?.()
+    removeTeardown = undefined
+    for (const { eventType, listener, capture } of added.splice(0)) {
+      value.removeEventListener(eventType, listener, { capture })
+    }
+  }
   return {
     ...BoxBase,
     type,
     addListener: boxFunction(
       (eventType: string, listener: EventListener, options?: ListenerOpts) => {
-        added.push({ eventType, listener, capture: captureOf(options) })
-        value.addEventListener(eventType, listener, options)
+        const own = reporting(listener)
+        added.push({ eventType, listener: own, capture: captureOf(options) })
+        value.addEventListener(eventType, own, options)
+        removeTeardown ??= onTeardown(context, removeAll)
       },
       context,
     ),
     removeListener: boxFunction(
       (eventType: string, listener: EventListener, options?: ListenerOpts) => {
+        const own = reporting(listener)
         const capture = captureOf(options)
         const index = added.findIndex(r =>
-          r.eventType === eventType && r.listener === listener && r.capture === capture)
+          r.eventType === eventType && r.listener === own && r.capture === capture)
         if (index !== -1) added.splice(index, 1)
-        value.removeEventListener(eventType, listener, options)
+        value.removeEventListener(eventType, own, options)
       },
       context,
     ),
-    removeAllListeners: boxFunction(
-      () => {
-        for (const { eventType, listener, capture } of added.splice(0)) {
-          value.removeEventListener(eventType, listener, { capture })
-        }
-      },
-      context,
-    ),
+    removeAllListeners: boxFunction(removeAll, context),
   }
 }
 

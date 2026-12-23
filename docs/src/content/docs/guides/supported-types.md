@@ -87,6 +87,8 @@ Since the transport is asynchronous by nature, any events emitted before the `.a
 
 In addition, calling `dispatchEvent` on the proxy EventTarget does nothing, events only flow from the source outward.
 
+An error in a listener is reported on the side of the source, as the error of any listener is there. Listeners go when their proxy is collected, or when the connection ends.
+
 ## Unclonables
 
 Types like `WeakMap`, `WeakSet` are by designed tied to a specific context, as such, those values cannot be transmitted.

@@ -1047,6 +1047,32 @@ export const userEventTargetOnceUnsubscribes = async (transport: Transport) => {
   expect(await probe()).to.equal(probeAfterFirst + 1)
 }
 
+/** Nobody takes the promise that a listener from the other side gives here, and its error would end a node process. */
+export const userEventTargetListenerThatThrows = async (transport: Transport) => {
+  const _et = new EventTarget()
+  const value = { et: _et, ping: async () => 'pong' }
+  expose(value, { transport })
+  const { et, ping } = await expose<typeof value>({}, { transport })
+
+  let count = 0
+  const listener = () => {
+    count++
+    throw new Error('a listener that throws')
+  }
+  et.addEventListener('tick', listener)
+  await ping()
+  for (const heard of [1, 2]) {
+    _et.dispatchEvent(new Event('tick'))
+    await new Promise(r => setTimeout(r, 50))
+    expect(count).to.equal(heard)
+  }
+  et.removeEventListener('tick', listener)
+  await ping()
+  _et.dispatchEvent(new Event('tick'))
+  await new Promise(r => setTimeout(r, 50))
+  expect(count).to.equal(2)
+}
+
 export const userSymbol = async (transport: Transport) => {
   const _sym = Symbol('hello symbol')
   const value = { sym: _sym }
@@ -1559,6 +1585,7 @@ export const base = {
   userEventTargetMultipleEventTypes,
   userEventTargetCaptureBothFlags,
   userEventTargetOnceUnsubscribes,
+  userEventTargetListenerThatThrows,
   userAbortSignalAlreadyAbortedWithLiveReason,
   functionNonClonableResultRejects,
   userSymbol,

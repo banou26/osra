@@ -50,6 +50,36 @@ export const abortRejectsPendingCalls = async () => {
   await expect(call).to.eventually.be.rejectedWith(/connection closed/)
 }
 
+/** Kept, it would hear every later event, and its error would end a node process. */
+export const aListenerLeavesWithItsConnection = async () => {
+  const { port1, port2 } = new MessageChannel()
+  const target = new EventTarget()
+  let added = 0
+  const count = (method: 'addEventListener' | 'removeEventListener', by: number) => {
+    const original = target[method].bind(target)
+    target[method] = (...args: Parameters<EventTarget['addEventListener']>) => {
+      added += by
+      original(...args)
+    }
+  }
+  count('addEventListener', 1)
+  count('removeEventListener', -1)
+  const value = { target, ping: async () => {} }
+  expose(value, { transport: port1 })
+  const controller = new AbortController()
+  const remote = await expose<typeof value>({}, { transport: port2, unregisterSignal: controller.signal })
+  let heard = 0
+  for (const type of ['one', 'two']) remote.target.addEventListener(type, () => { heard++ })
+  await remote.ping()
+  expect(added).to.equal(2)
+  controller.abort()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(added).to.equal(0)
+  target.dispatchEvent(new Event('one'))
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(heard).to.equal(0)
+}
+
 export const peerCloseRejectsPendingCalls = async () => {
   const { port1, port2 } = new MessageChannel()
   const exposerController = new AbortController()

@@ -135,7 +135,7 @@ A port with something open on it is held until that is over: a pending read or w
 A relayed port you send on through osra keeps its tunnel until either end closes or the connection ends. Send it through osra rather than a raw `postMessage`: osra cannot see a raw transfer, so the collected local wrapper closes the tunnel. Firefox keeps an open port alive while its peer is, so there only a close or the connection's end releases it.
 
 **Identities and proxies.** When a value sent with `identity()` is collected, its owner sends `identity-dispose` so the peer drops its cached copy, and a peer that had passed that value further along tells its own peer in turn, so a chain of contexts unwinds from the origin outward.\
-When an `EventTarget` proxy is collected, one call removes every listener it registered on the source.
+When an `EventTarget` proxy is collected, one call removes every listener it registered on the source, and so does the end of the connection.
 
 ## Version compatibility
 

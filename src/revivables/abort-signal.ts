@@ -104,9 +104,9 @@ export const revive = <T extends BoxedAbortSignal, T2 extends RevivableContext>(
     if (message.type === 'abort') controller.abort(message.reason)
     finish()
   })
-  // The reason could not be read, the abort counts all the same
-  port.addEventListener('messageerror', () => {
-    controller.abort()
+  // An abort counts without its reason as well. A lost message may just as well have said that nobody can abort any more
+  port.addEventListener('messageerror', ({ data }) => {
+    if (data) controller.abort()
     finish()
   })
   port.start()

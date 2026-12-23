@@ -112,7 +112,7 @@ export const box = <T extends ReadableStream, T2 extends RevivableContext>(
       localPort.close()
     }
   })
-  // A cancel whose reason could not be read
+  // A cancel whose reason could not be read, or a message that was lost
   localPort.addEventListener('messageerror', event => { if (!finished) fail(unreadError(event)) })
   localPort.addEventListener('close', () => {
     if (finished) return

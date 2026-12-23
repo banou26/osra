@@ -240,7 +240,7 @@ export const callArgsAreWalkedOnce = async (transport: Transport) => {
  *  same protocol event was a console line on one host and fatal on the other. The port now drops the
  *  message and dispatches `messageerror`, which is the channel a stream already turns into an error,
  *  so this reads the same on every runtime. */
-class Boom {}
+export class Boom {}
 
 const boomModule = {
   type: 'boom' as const,
@@ -252,7 +252,7 @@ const boomModule = {
   },
 } as const satisfies RevivableModule
 
-const withBoom = <TDefaults extends readonly RevivableModule[]>(defaults: TDefaults) =>
+export const withBoom = <TDefaults extends readonly RevivableModule[]>(defaults: TDefaults) =>
   [boomModule, ...defaults] as const
 
 /** Read as a clean end, it would pass for the whole stream. */

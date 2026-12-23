@@ -1,4 +1,4 @@
-import type { Capable, StructurableTransferable, Uuid } from '../types.js'
+import type { Capable, MessageFields, StructurableTransferable, Uuid } from '../types.js'
 import type { TypedMessageChannel, TypedMessagePort } from '../utils/typed-message-channel.js'
 import type { RevivableContext, BoxBase as BoxBaseType } from './utils.js'
 import type { UnderlyingType } from '../utils/type.js'
@@ -71,8 +71,6 @@ type PortRouting = {
   outSeq: number
   /** Numbers of messages that were refused, for the next ones: the peer delivers in order, and would wait for them. */
   unused?: number[]
-  /** Its messages cross on a MessagePort, which outlives the connection. */
-  outlives?: true
 }
 
 /** Taken before the message leaves, since what runs then, like a getter in it, may post on the same port. */
@@ -160,17 +158,22 @@ const skipLost = (context: RevivableContext, portId: Uuid, port: PortRouting, en
   drainPort(port)
 }
 
+/** Sends what nobody waits for here. A transport may throw, and does when it is gone. */
+const trySend = (context: RevivableContext, message: MessageFields & Messages): void => {
+  try { context.sendMessage(message) } catch {}
+}
+
 const sendCheck = (context: RevivableContext, ask: boolean): void => {
-  // A number in `unused` counts as sent and is not, so such a port stays out
+  // Up to the first number that waits for a message, see `unused`
   const ports = [...getState(context).ports].flatMap(([portId, port]): SentOn[] =>
-    port.handler && !port.unused?.length ? [[portId as Uuid, port.outSeq]] : [])
-  context.sendMessage({ type: 'message-port-check', remoteUuid: context.remoteUuid, ports, ask })
+    port.handler ? [[portId as Uuid, Math.min(port.outSeq, ...port.unused ?? [])]] : [])
+  trySend(context, { type: 'message-port-check', remoteUuid: context.remoteUuid, ports, ask })
 }
 
 /** Finds what the other side has sent and never arrived here, and has whoever waits for it hear so. A message may also still be on
- *  its way, behind others or on a port of its own, so it is lost when nothing has moved for two looks in a row: after a page was
+ *  its way, behind others or on a port of its own, so it is lost when nothing has moved for two timers in a row: after a page was
  *  blocked, the first of them comes before the messages that wait. */
-const findLost = (context: RevivableContext, sent: SentOn[], before?: string, quiet = 0): void => {
+const findLost = (context: RevivableContext, sent: SentOn[], before?: string): void => {
   const state = getState(context)
   const missing = sent.filter(([portId, count]) => {
     const port = state.ports.get(portId)
@@ -178,35 +181,31 @@ const findLost = (context: RevivableContext, sent: SentOn[], before?: string, qu
   })
   if (!missing.length || isTornDown(context)) return
   const now = missing.map(([portId]) => state.ports.get(portId)?.nextSeq).join()
-  const looks = now === before ? quiet + 1 : 0
-  if (looks < 2) {
-    setTimeout(findLost, 500, context, missing, now, looks)
+  if (now !== before) {
+    setTimeout(() => setTimeout(findLost, 500, context, missing, now), 500)
     return
   }
-  const unknown: SentOn[] = []
+  const { remoteUuid } = context
   for (const [portId, count] of missing) {
     const port = state.ports.get(portId)
     if (!port?.handler) {
       tombstonePort(state, portId)
-      unknown.push([portId, -1])
-      continue
-    }
-    if (count < 0) {
-      const message = { remoteUuid: context.remoteUuid, portId }
-      port.handler({ ...message, type: 'message', data: LOST })
-      queueMicrotask(() => port.handler?.({ ...message, type: 'message-port-close' }))
-    }
-    while (port.nextSeq < count) skipLost(context, portId, port, count)
+      trySend(context, { type: 'message-port-check', remoteUuid, ports: [[portId, -1]], ask: false })
+    } else if (count < 0) {
+      skipLost(context, portId, port)
+      queueMicrotask(() => state.ports.get(portId)?.handler?.({ type: 'message-port-close', remoteUuid, portId }))
+    } else while (port.nextSeq < count) skipLost(context, portId, port, count)
   }
-  if (unknown.length) context.sendMessage({ type: 'message-port-check', remoteUuid: context.remoteUuid, ports: unknown, ask: false })
 }
 
 /** Safari keeps a page and its connection when the user leaves, and loses some of what reaches the page right then (measured
- *  2026-12-23, Safari 27.2). So the page asks when it is shown again. */
+ *  2026-12-23, Safari 27.2). So the page asks when it is shown again. Returns what stops that, for when the connection is collected
+ *  and not before: Firefox follows a WeakRef like any reference unless a listener of the window leads to it (measured 2026-12-23,
+ *  Firefox 146), and would keep the connection. */
 const checkOnReturn = (context: WeakRef<RevivableContext>): (() => void) => {
   const onShow = ({ persisted }: PageTransitionEvent) => {
     const current = context.deref()
-    if (persisted && current) sendCheck(current, true)
+    if (persisted && current && !isTornDown(current)) sendCheck(current, true)
   }
   globalThis.addEventListener('pageshow', onShow)
   return () => globalThis.removeEventListener('pageshow', onShow)
@@ -216,11 +215,7 @@ export const init = (context: RevivableContext): void => {
   const state: ConnectionMessagePortState = { ports: new Map(), tombstones: new Set(), pendingPorts: 0 }
   connectionStateMap.set(context, state)
 
-  if ('onpageshow' in globalThis) {
-    const stop = checkOnReturn(new WeakRef(context))
-    onTeardown(context, stop)
-    trackGc(context, stop)
-  }
+  if ('onpageshow' in globalThis) trackGc(context, checkOnReturn(new WeakRef(context)))
 
   context.eventTarget.addEventListener('message', ({ detail }) => {
     if (detail.type === 'message-port-check') {
@@ -242,15 +237,12 @@ export const init = (context: RevivableContext): void => {
     drainPort(port)
     if (port.buffer.size <= REORDER_LIMIT) return
     if (port.handler) skipLost(context, detail.portId, port)
-    else {
-      port.buffer.clear()
-      tombstonePort(state, detail.portId)
-    }
+    else tombstonePort(state, detail.portId)
   })
 
   onTeardown(context, () => {
     for (const [portId, port] of [...state.ports]) {
-      if (!port.outlives) port.handler?.({ type: 'message-port-close', remoteUuid: context.remoteUuid, portId: portId as Uuid })
+      port.handler?.({ type: 'message-port-close', remoteUuid: context.remoteUuid, portId: portId as Uuid })
     }
     state.ports.clear()
     state.tombstones.clear()
@@ -262,12 +254,9 @@ export const isType = (value: unknown): value is MessagePort | EventPort<Structu
   value instanceof MessagePort || value instanceof EventPort
 
 const sendClose = (context: RevivableContext, portId: Uuid) => {
-  try {
-    // the close MUST carry the next seq so it stays ordered after this side's data messages, which it would otherwise drop
-    // a missing routing entry means the port is already torn down, so `seq: port ? takeSeq(port) : 0` reads it without resurrecting routing state (do not switch to getPort here)
-    const port = getState(context).ports.get(portId)
-    context.sendMessage({ type: 'message-port-close', remoteUuid: context.remoteUuid, portId, seq: port ? takeSeq(port) : 0 })
-  } catch {}
+  const port = getState(context).ports.get(portId)
+  // the close MUST carry the next seq so it stays ordered after this side's data messages, which it would otherwise drop
+  if (port) trySend(context, { type: 'message-port-close', remoteUuid: context.remoteUuid, portId, seq: takeSeq(port) })
 }
 
 // An EventPort hands the value over by reference in this realm, so nothing in it was transferred.
@@ -278,8 +267,8 @@ const postRevived = <T>(port: AnyPort<T>, data: T) => {
   notePortsMoved(transferables)
 }
 
-/** What a port hears in place of a message that came and could not be read. */
-const unread = (message: unknown, error: unknown): Event =>
+/** What a port hears in place of a message that came and could not be read. For one that never came it has no `data`. */
+const unread = (message?: unknown, error?: unknown): Event =>
   new MessageEvent('messageerror', { data: { message, error } })
 
 /** For whoever waits for the message that this `messageerror` stands for. */
@@ -454,24 +443,15 @@ export const notePortsMoved = (transferables: readonly Transferable[]): void => 
 
 /** Lists a MessagePort for messages of osra's own among the ports of the connection, whose checks then cover it, and gives the
  *  counts for it. The platform decides how long it lives, so nothing in here may lead to `target`. */
-const listPort = (target: TypedMessagePort<any>, context: RevivableContext, id: Uuid): { counts: PortRouting, unlist: () => void } => {
-  const state = getState(context)
-  const port = new WeakRef(target)
+const listPort = (target: TypedMessagePort<any>, context: RevivableContext, id: Uuid): PortRouting => {
+  const { ports } = getState(context), port = new WeakRef(target)
   registerPortHandler(context, id, ({ type }) => {
     if (type === 'message') port.deref()?.dispatchEvent(new MessageEvent('messageerror'))
-    else port.deref()?.close()
+    // It goes on when its connection ends
+    else if (!isTornDown(context)) port.deref()?.close()
   })
-  const counts = getPort(state, id)
-  counts.outlives = true
-  const remove = () => { state.ports.delete(id) }
-  const untrack = trackGc(target, remove, context)
-  return {
-    counts,
-    unlist: () => {
-      untrack()
-      remove()
-    },
-  }
+  trackGc(target, () => { ports.delete(id) }, context)
+  return getPort(getState(context), id)
 }
 
 /** Wraps a real MessagePort so revivables can treat it like a transparent
@@ -483,7 +463,8 @@ const createProtocolPort = <T>(
   id: Uuid | undefined,
 ): TypedMessagePort<T> => {
   const target = new EventTarget() as TypedMessagePort<T>
-  const { counts, unlist } = id ? listPort(target, ctx, id) : {}
+  // An app may leave this module out, and then nobody compares
+  const counts = id && connectionStateMap.has(ctx) ? listPort(target, ctx, id) : undefined
   const onMessage = ({ data }: MessageEvent<Capable>): void => {
     const { seq } = data as { seq?: number }
     if (counts && seq !== undefined) {
@@ -501,7 +482,7 @@ const createProtocolPort = <T>(
   // A message the platform cannot deserialize (e.g. Gecko dropping a transferred VideoFrame)
   // is silently discarded by the port; forward it so consumers can error instead of losing data.
   const onMessageError = (): void => {
-    target.dispatchEvent(new Event('messageerror'))
+    target.dispatchEvent(unread())
   }
   const onClose = (): void => {
     target.dispatchEvent(new Event('close'))
@@ -523,7 +504,7 @@ const createProtocolPort = <T>(
     port.removeEventListener('messageerror', onMessageError as EventListener)
     port.removeEventListener('close', onClose as EventListener)
     port.close()
-    unlist?.()
+    if (id) connectionStateMap.get(ctx)?.ports.delete(id)
   }
   return target
 }

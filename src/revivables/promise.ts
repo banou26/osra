@@ -64,6 +64,8 @@ export const box = <T, T2 extends RevivableContext>(
 ): BoxedPromise<ExtractCapable<T>> => {
   if (!isCapablePromise(value)) throw new TypeError('Expected Promise')
   const { localPort, boxedRemote } = createRevivableChannel<Context>(context)
+  // Chromium collects a port that was never started, and the other side would take a promise that nobody can settle for a lost one
+  localPort.start()
 
   const reject = (error: unknown): Context => ({ type: 'reject', error: error as Capable })
   const settle = (result: Context) => {

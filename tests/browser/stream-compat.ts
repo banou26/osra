@@ -12,18 +12,13 @@ import { BoxBase } from '../../src/revivables/utils'
 
 // any structured transport object serves here: the revivables only ask isJsonOnlyTransport of it,
 // and a browser global would keep the group off the node runner
-/** One end of a connection. */
-const end = (): RevivableContext => {
-  const context = {
-    transport: { emit: () => {}, receive: () => {} },
-    remoteUuid: crypto.randomUUID(),
-    sendMessage: () => {},
-    revivableModules: defaultRevivableModules,
-    eventTarget: new EventTarget(),
-  } as unknown as RevivableContext
-  for (const module of defaultRevivableModules) if ('init' in module) module.init(context)
-  return context
-}
+const fakeContext = (): RevivableContext => ({
+  transport: { emit: () => {}, receive: () => {} },
+  remoteUuid: crypto.randomUUID(),
+  sendMessage: () => {},
+  revivableModules: defaultRevivableModules,
+  eventTarget: new EventTarget(),
+}) as unknown as RevivableContext
 
 const legacyBox = (value: ReadableStream, context: RevivableContext): BoxedReadableStream => {
   const { localPort, boxedRemote } = createRevivableChannel<Capable>(context)
@@ -108,25 +103,29 @@ const readAll = async (stream: ReadableStream): Promise<number[]> => {
 }
 
 export const newBoxAdvertisesCredit = async () => {
-  const boxed = box(sourceOf([]), end())
+  const context = fakeContext()
+  const boxed = box(sourceOf([]), context)
   expect(boxed.credit).to.equal(true)
-  await readAll(revive(boxed, end()))
+  await readAll(revive(boxed, context))
 }
 
 export const newBoxServesLegacyPullRevive = async () => {
-  const boxed = box(sourceOf([new Uint8Array([1, 2]), new Uint8Array([3, 4])]), end())
-  const received = await readAll(legacyRevive(boxed, end()))
+  const context = fakeContext()
+  const boxed = box(sourceOf([new Uint8Array([1, 2]), new Uint8Array([3, 4])]), context)
+  const received = await readAll(legacyRevive(boxed, context))
   expect(received).to.deep.equal([1, 2, 3, 4])
 }
 
 export const newReviveSpeaksPullToLegacyBox = async () => {
-  const boxed = legacyBox(sourceOf([new Uint8Array([1, 2]), new Uint8Array([3, 4])]), end())
+  const context = fakeContext()
+  const boxed = legacyBox(sourceOf([new Uint8Array([1, 2]), new Uint8Array([3, 4])]), context)
   expect('credit' in boxed).to.be.false
-  const received = await readAll(revive(boxed, end()))
+  const received = await readAll(revive(boxed, context))
   expect(received).to.deep.equal([1, 2, 3, 4])
 }
 
 export const newReviveCancelReachesLegacyBox = async () => {
+  const context = fakeContext()
   let cancelled = false
   let pulled = 0
   const stream = new ReadableStream<Uint8Array>({
@@ -138,7 +137,7 @@ export const newReviveCancelReachesLegacyBox = async () => {
       cancelled = true
     },
   })
-  const revived = revive(legacyBox(stream, end()), end())
+  const revived = revive(legacyBox(stream, context), context)
   const reader = revived.getReader()
   const first = await reader.read()
   expect(first.value?.[0]).to.equal(1)
@@ -150,6 +149,7 @@ export const newReviveCancelReachesLegacyBox = async () => {
 }
 
 export const legacyReviveCancelReachesNewBox = async () => {
+  const context = fakeContext()
   let cancelled = false
   let pulled = 0
   const stream = new ReadableStream<Uint8Array>({
@@ -161,7 +161,7 @@ export const legacyReviveCancelReachesNewBox = async () => {
       cancelled = true
     },
   })
-  const revived = legacyRevive(box(stream, end()), end())
+  const revived = legacyRevive(box(stream, context), context)
   const reader = revived.getReader()
   const first = await reader.read()
   expect(first.value?.[0]).to.equal(1)
@@ -173,6 +173,7 @@ export const legacyReviveCancelReachesNewBox = async () => {
 }
 
 export const chunkBoxingFailureErrorsConsumer = async () => {
+  const context = fakeContext()
   const circular: Record<string, unknown> = {}
   circular.self = circular
   const stream = new ReadableStream({
@@ -180,7 +181,7 @@ export const chunkBoxingFailureErrorsConsumer = async () => {
       controller.enqueue(circular)
     },
   })
-  const reader = revive(box(stream, end()), end()).getReader()
+  const reader = revive(box(stream, context), context).getReader()
   let rejected = false
   await reader.read().then(() => {}, () => { rejected = true })
   expect(rejected).to.be.true
@@ -198,7 +199,8 @@ const floodingBox = (context: RevivableContext): BoxedReadableStream => {
 }
 
 export const creditFloodFailsClosed = async () => {
-  const reader = revive(floodingBox(end()), end()).getReader()
+  const context = fakeContext()
+  const reader = revive(floodingBox(context), context).getReader()
   await reader.read()
   await new Promise(resolve => setTimeout(resolve, 100))
   let error: unknown
@@ -234,14 +236,15 @@ const drain = async (stream: ReadableStream): Promise<number> => {
 export const streamCreditBench = async () => {
   const count = 2000
   const size = 16 * 1024
-  const run = async (wire: (source: ReadableStream) => ReadableStream) => {
+  const run = async (wire: (s: ReadableStream, ctx: RevivableContext) => ReadableStream) => {
+    const context = fakeContext()
     const start = performance.now()
-    const bytes = await drain(wire(chunkSource(count, size)))
+    const bytes = await drain(wire(chunkSource(count, size), context))
     const ms = performance.now() - start
     expect(bytes).to.equal(count * size)
     return ms
   }
-  const pullMs = await run(source => legacyRevive(legacyBox(source, end()), end()))
-  const creditMs = await run(source => revive(box(source, end()), end()))
+  const pullMs = await run((s, ctx) => legacyRevive(legacyBox(s, ctx), ctx))
+  const creditMs = await run((s, ctx) => revive(box(s, ctx), ctx))
   expect(creditMs, `pull=${pullMs.toFixed(0)}ms credit=${creditMs.toFixed(0)}ms`).to.be.lessThan(pullMs)
 }

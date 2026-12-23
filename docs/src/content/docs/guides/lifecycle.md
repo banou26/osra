@@ -193,14 +193,18 @@ When the user leaves a page, a browser may keep it with its workers and its conn
 Safari does that with osra's connections open, and loses some of the messages that reach the page just as it is put away.
 
 So when the page is shown again, both sides compare how many messages they have sent and received.\
-Whoever waits for a lost one gets `osra: a message was lost or failed to deserialize` about a second later, on either side: a call, a promise, a read or a write.\
+Whoever waits for a lost one gets `osra: a message was lost or failed to deserialize` one or two seconds later, on either side: a call, a promise, a read or a write.\
 Everything else goes on, and so does the connection.
 
-Three things to remember:
+Some things to remember:
 
 - When the answer to a call was lost, the call itself has run. Only repeat what is safe to run twice.
 - When an event or a call to a callback was lost, that call fails where it was made. The page itself hears nothing, so if it keeps something up to date that way, let it ask for the current state on a `pageshow` event with `persisted`.
+- An `AbortSignal` stays as it was, also when it was the abort that was lost.
 - A `MessagePort` of your own that you sent over a structured transport is yours alone, so osra cannot tell what it has lost.
+- A page that was left before the two sides had found each other may wait in `expose()` for ever. Set a [deadline](#connecting) if that matters.
+- When the other side ended the connection just as the page was put away, the page does not hear of it.
+- Only a page or a frame hears that it was away. Two workers that a page connects with [`relay()`](/guides/custom-transports-and-relays/#relays) do not, so whoever waits there keeps waiting.
 
 ## Errors you might see
 

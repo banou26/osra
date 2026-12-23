@@ -177,6 +177,8 @@ const result = {
 }
 ```
 
+Revive every nested box right away, even one that nobody wants yet: when [a page is shown again](/guides/lifecycle/#coming-back-to-a-page), one that was never revived counts as lost.
+
 Fields holding plain JSON data (strings, numbers, booleans, and arrays or plain objects of those) can stay raw, they survive any transport as they are.\
 On a structured transport other clonables happen to survive raw too, but on a [JSON transport](/guides/transport-modes/) a raw `Date` field would silently turn into a string, so going through `recursiveBox` is what keeps a module correct on both modes.
 

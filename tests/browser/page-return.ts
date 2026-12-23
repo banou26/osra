@@ -33,15 +33,17 @@ const pageAndWorker = async (
     worker: Transport
     /** What the worker sends while `act` runs is lost, or the part of it that `loses` names. */
     away: (act: () => unknown, loses?: (message: Named) => boolean) => Promise<void>
-    /** What it sends while `act` runs arrives only with the returned function. */
-    late: (act: () => unknown) => Promise<() => void>
+    /** What it sends while `act` runs, or the part of it that `waits` names, arrives only with the returned function. */
+    late: (act: () => unknown, waits?: (message: Named) => boolean) => Promise<() => void>
     back: () => void
     /** How many ports each side compares when the page is back. */
     compared: () => Promise<{ page: number, worker: number }>
+    /** Has the port that began to listen last hear what the platform says of a message it could not read. */
+    unreadable: () => void
   }) => Promise<void>,
 ) => {
   const { postMessage, addEventListener, close } = MessagePort.prototype
-  const fromWorker = ['resolve', 'reject', 'chunk', 'end', 'ack', 'credit']
+  const fromWorker = ['resolve', 'reject', 'chunk', 'end', 'ack', 'credit', 'abort']
   /** Takes over from the channel for what the worker sends. */
   let handle: ((message: Named, send: () => void) => void) | undefined
   MessagePort.prototype.postMessage = function (message: Named, ...rest: [never]) {
@@ -55,7 +57,9 @@ const pageAndWorker = async (
     if (held) held.push(() => close.call(this))
     else close.call(this)
   }
+  let latest: WeakRef<MessagePort> | undefined
   MessagePort.prototype.addEventListener = function (type: string, ...rest: [never]) {
+    if (type === 'messageerror') latest = new WeakRef(this)
     if (type !== 'close') addEventListener.call(this, type, ...rest)
   }
   // Node has no page
@@ -80,7 +84,9 @@ const pageAndWorker = async (
     ...transfers ? {} : { isJson: false, canTransfer: false },
     emit: (message: Message, transfer: Transferable[] = []) => emit(message, () => port.postMessage(message, transfer)),
     receive: (listener: (message: Message, context: MessageContext) => void) => {
-      port.addEventListener('message', ({ data }) => listener(data as Message, {}))
+      port.addEventListener('message', ({ data }) => {
+        try { listener(data as Message, {}) } catch (error) { reported.push(error) }
+      })
       port.start()
     },
   }) as Transport
@@ -105,9 +111,12 @@ const pageAndWorker = async (
         else send()
       }),
       away: (act, loses = () => true) => during(act, (message, send) => { if (!loses(message)) send() }),
-      late: async act => {
+      late: async (act, waits = () => true) => {
         const waiting: Array<() => void> = held = []
-        await during(act, (_, send) => { waiting.push(send) })
+        await during(act, (message, send) => {
+          if (waits(message)) waiting.push(send)
+          else send()
+        })
         held = undefined
         return () => { for (const go of waiting) go() }
       },
@@ -118,6 +127,7 @@ const pageAndWorker = async (
         await settle()
         return { ...compared }
       },
+      unreadable: () => { latest?.deref()?.dispatchEvent(new MessageEvent('messageerror')) },
     })
     expect(reported).to.deep.equal([])
   } finally {
@@ -133,7 +143,10 @@ const pageAndWorker = async (
 const makeWorker = () => {
   const does: Record<string, (value?: unknown) => unknown> = {}
   const heard: string[] = []
+  const controller = new AbortController()
+  does.abort = () => controller.abort()
   const api = {
+    give: async (take: (signal: AbortSignal) => Promise<void>) => take(controller.signal),
     call: (name: string) => new Promise<unknown>(resolve => { does[name] = resolve }),
     promise: async (name: string) => ({ later: new Promise<unknown>(resolve => { does[name] = resolve }) }),
     stream: async (name: string) => new ReadableStream<string>({
@@ -152,6 +165,14 @@ const makeWorker = () => {
   }
   return { api, does, heard }
 }
+
+/** What no channel takes, and what each engine says then: Safari no more than "Type error". */
+const makeRefused = () => {
+  const moved = new ArrayBuffer(1)
+  structuredClone(moved, { transfer: [moved] })
+  return moved
+}
+const REFUSED = /detached|clone|type error/i
 
 const onEachChannel = (run: (transfers: boolean) => Promise<void>) => async () => {
   await run(true)
@@ -249,14 +270,11 @@ export const aRefusedMessageIsNotLost = onEachChannel(transfers => pageAndWorker
   const { api, does } = makeWorker()
   expose(api, { transport: worker })
   const remote = await expose<typeof api>({}, { transport: page })
-  const moved = new ArrayBuffer(1), refused = /detached|clone/i
-  structuredClone(moved, { transfer: [moved] })
-
   const reader = (await remote.stream('stream')).getReader()
-  does.stream!(moved)
-  expect(await outcome(reader.read())).to.match(refused)
+  does.stream!(makeRefused())
+  expect(await outcome(reader.read())).to.match(REFUSED)
 
-  expect(await outcome(remote.call(moved as never))).to.match(refused)
+  expect(await outcome(remote.call(makeRefused() as never))).to.match(REFUSED)
   back()
   await sleep(1_500)
   const call = remote.call('answer')
@@ -264,6 +282,52 @@ export const aRefusedMessageIsNotLost = onEachChannel(transfers => pageAndWorker
   does.answer?.('answered')
   expect(await outcome(call)).to.equal('answered')
 }))
+
+/** The next message takes the number of the refused one, and would wait for the lost one before it. */
+export const aRefusedMessageHidesNoLostOne = () => pageAndWorker(true, async ({ page, worker, away, back }) => {
+  const { api, does } = makeWorker()
+  expose(api, { transport: worker })
+  const remote = await expose<typeof api>({}, { transport: page })
+  const events: string[] = []
+  await remote.listen(async event => { events.push(event) })
+  let lost!: Promise<void>
+  await away(() => { lost = does.event!('lost') as Promise<void> })
+  expect(await outcome(does.event!(makeRefused()) as Promise<void>)).to.match(REFUSED)
+  back()
+  expect(await outcome(lost, PATIENCE)).to.equal(LOST)
+  does.event!('heard')
+  await settle()
+  expect(events).to.deep.equal(['heard'])
+})
+
+/** It may have said that nobody can abort the signal any more, and then whatever the page does under it goes on. */
+export const aLostMessageAbortsNoSignal = () => pageAndWorker(true, async ({ page, worker, away, back }) => {
+  const { api, does } = makeWorker()
+  expose(api, { transport: worker })
+  const remote = await expose<typeof api>({}, { transport: page })
+  let signal!: AbortSignal
+  await remote.give(async given => { signal = given })
+  const { later } = await remote.promise('promise')
+  await away(() => {
+    does.abort!()
+    does.promise!('lost')
+  })
+  back()
+  expect(await outcome(later, PATIENCE)).to.equal(LOST)
+  await settle()
+  expect(signal.aborted).to.equal(false)
+})
+
+/** One that came can only have been an abort: what else is said about a signal has nothing in it to read. */
+export const anAbortThePlatformCannotReadCounts = () => pageAndWorker(true, async ({ page, worker, unreadable }) => {
+  const { api } = makeWorker()
+  expose(api, { transport: worker })
+  const remote = await expose<typeof api>({}, { transport: page })
+  let signal!: AbortSignal
+  await remote.give(async given => { signal = given })
+  unreadable()
+  expect(signal.aborted).to.equal(true)
+})
 
 /** Found by the next chunk already, without a return. */
 export const aStreamWithAHoleFails = () => pageAndWorker(true, async ({ page, worker, away }) => {
@@ -292,7 +356,22 @@ export const aLostFirstMessageRejectsTheConnection = onEachChannel(transfers => 
   expect(await outcome(connected, PATIENCE)).to.equal('osra: a message was lost')
 }))
 
-export const aConnectionThatHasEndedOverThereEndsHere = onEachChannel(transfers => pageAndWorker(transfers, async ({ page, worker, away, back }) => {
+/** On a channel that keeps no order, the answer to the page can come before it. */
+export const aFirstMessageThatIsOnlyLateConnects = () => pageAndWorker(false, async ({ page, worker, late, back }) => {
+  let connected!: Promise<unknown>
+  const arrive = await late(async () => {
+    expose('value', { transport: worker })
+    connected = expose({}, { transport: page })
+    await settle()
+  }, ({ type }) => type === 'init')
+  back()
+  await settle()
+  arrive()
+  expect(await outcome(connected)).to.equal('value')
+})
+
+/** It would ask about no port at all, on a channel that may serve another by then. */
+export const anEndedConnectionAsksNothing = () => pageAndWorker(false, async ({ page, worker, compared }) => {
   const { api } = makeWorker()
   let end!: () => void
   expose(context(({ abort }) => {
@@ -301,11 +380,26 @@ export const aConnectionThatHasEndedOverThereEndsHere = onEachChannel(transfers 
   }), { transport: worker })
   const remote = await expose<typeof api>({}, { transport: page })
   const call = remote.call('answer')
+  const { page: before } = await compared()
+  end()
+  expect(await outcome(call)).to.equal('osra: connection closed')
+  expect((await compared()).page).to.equal(before)
+})
+
+/** The socket of a server may have closed by then. */
+export const anAnswerThatCannotLeaveThrowsNothing = () => pageAndWorker(false, async ({ page, worker, back }) => {
+  const { emit } = worker as { emit: (...args: unknown[]) => void }
+  let gone = false
+  expose({}, { transport: { ...worker as object, emit: (...args: unknown[]) => {
+    if (gone) throw new Error('the socket is closed')
+    emit(...args)
+  } } as Transport })
+  await expose({}, { transport: page })
   await settle()
-  await away(() => end())
+  gone = true
   back()
-  expect(await outcome(call, PATIENCE)).to.equal('osra: connection closed')
-}))
+  await settle()
+})
 
 /** Else the list, and what it leads to, would grow with every stream. */
 export const whatIsOverIsNotCompared = onEachChannel(transfers => pageAndWorker(transfers, async ({ page, worker, compared }) => {

@@ -114,6 +114,9 @@ expose(
 `emit` may throw, for example when its socket is closed. The call, stream or promise that the message belongs to then fails with that error.\
 Only throw when the message has not left. osra takes it as never sent, and gives its number to the next one.
 
+Messages may overtake each other on the way, osra puts them back in order.\
+Only when [a page is shown again](/guides/lifecycle/#coming-back-to-a-page), one that comes more than a second after the others counts as lost.
+
 osra does not look at a promise that `emit` returns. When a channel can refuse a message later, check first what it takes, as with the room above, or end the connection through [`unregisterSignal`](/guides/lifecycle/): the other side waits for the message that is missing.
 
 ## Relays

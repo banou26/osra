@@ -120,7 +120,8 @@ So on a `pageshow` with `persisted`, the page sends `{ type: 'message-port-check
 `-1` stands for a port that this side does not have.
 
 A message can also still be on its way, behind others or on a port of its own.\
-So each side looks again every 500 ms, and takes what is missing for lost once nothing has moved for two looks in a row.\
+So each side looks again after a second, and takes what is missing for lost once nothing has moved in between.\
+That second is two timers in a row, since a page that was blocked runs the first one before it hears what waits.\
 A port also stops waiting for a message once 2048 later ones are there.\
 The port then hears a `messageerror` in place of the message, as it does for one that came and could not be read, and each kind of value turns that into its own failure.
 

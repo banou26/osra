@@ -110,7 +110,8 @@ The code still runs unchanged, it just copies.
 ## Platform
 
 `Float16Array` needs both sides to have it.\
-Node 23, Chrome 134, Firefox 128 and anything older ship without it, and a receiver on such a platform rejects with `Error('Unknown typed array type')` when the value arrives.
+Node 23, Chrome 134, Firefox 128 and anything older ship without it, and a receiver on such a platform rejects with `Error('Unknown typed array type')` when the value arrives.\
+When it was the answer to a call, or what a promise resolved to, that error is the `cause` of the one you get.
 
 A `TransformStream` is always moved, never proxied, because structured clone cannot copy one, so the original is unusable on the sending side once it ships.\
 The same goes for `OffscreenCanvas`, `MediaStreamTrack`, `RTCDataChannel` and `MIDIAccess`, the other transfer-only host objects.

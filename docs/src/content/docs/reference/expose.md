@@ -121,6 +121,7 @@ The promise rejects when the connection can never happen:
 - your own value cannot be sent, a circular structure for example
 - the peer's value cannot be revived on your side
 - the peer closes before the handshake completes
+- the browser lost the peer's first message [while your page was away](/guides/lifecycle/#coming-back-to-a-page)
 - `unregisterSignal` aborts, in which case it rejects with the abort reason
 
 If there is simply nobody on the other end yet, it stays pending instead: osra keeps announcing itself, backing off from 50ms up to once a second, so a worker that starts late or an iframe that hasn't loaded yet still connects.\

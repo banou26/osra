@@ -5,6 +5,8 @@ import { expect } from 'chai'
 
 import { canTransferTransport, expose, identity } from '../../src/index'
 import { EventChannel, EventPort } from '../../src/utils/event-channel'
+import { Boom, withBoom } from './custom-revivables'
+import { makeJsonTransport, outcome } from './utils'
 
 // wired up by the spec runner via page.exposeFunction, and waits for FinalizationRegistry callbacks
 declare const __osraForceGc: () => Promise<void>
@@ -655,7 +657,36 @@ export const aSignalOfAnOlderPeerIsNotKept = async (_transport: Transport) => {
   expect(revived[0]!.deref() === undefined, 'nothing holds the signal').to.equal(true)
 }
 
+/** Nothing was lost, so a page that is shown again must not say so. Chromium collects a port that was never started. */
+export const aPromiseNobodyCanSettleIsNotLost = async (transport: Transport) => {
+  const value = { give: async () => ({ later: new Promise(() => {}) }) }
+  expose(value, { transport })
+  const remote = await expose<typeof value>({}, { transport })
+  const { later } = await remote.give()
+  await __osraForceGc()
+  globalThis.dispatchEvent?.(Object.assign(new Event('pageshow'), { persisted: true }))
+  expect(await outcome(later, 3_000)).to.equal('waits')
+}
+
+/** The other side may have forgotten the port by then, and would keep an entry that nobody takes. */
+export const aPortIsClosedOnce = async (_transport: Transport) => {
+  const { port1, port2 } = new MessageChannel()
+  const { emit, ...rest } = makeJsonTransport(port1)
+  const closed: string[] = []
+  const value = { take: async (_value: unknown) => {} }
+  expose(value, { transport: { ...rest, emit: message => {
+    if (message.type === 'message-port-close') closed.push(message.portId)
+    emit(message)
+  } }, revivableModules: withBoom })
+  const remote = await expose<typeof value, ReturnType<typeof withBoom>>({}, { transport: makeJsonTransport(port2), revivableModules: withBoom })
+  for (let i = 0; i < 5; i++) await outcome(remote.take(new Boom()))
+  await __osraForceGc()
+  expect(closed.length).to.equal(new Set(closed).size)
+}
+
 export const gc = {
+  aPromiseNobodyCanSettleIsNotLost,
+  aPortIsClosedOnce,
   anOpenAnswerSurvivesACollection,
   aDroppedStreamCancelsItsSource,
   aSignalIsKeptWhileItCanAbort,

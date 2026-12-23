@@ -89,11 +89,14 @@ The synthetic port is an `EventPort`, which deliberately does not extend `EventT
 Firefox content scripts and privileged sandboxes do not support subclassing platform interfaces: `super()` returns a bare `EventTarget` and every subclass method vanishes.\
 `EventPort` keeps its own listener registry so it behaves the same in every realm.
 
+On both, a message has been boxed and handed to the transport when `postMessage()` returns, and one that cannot cross throws there.\
+So a value is read before its owner changes it again, and an error reaches whoever sent it.
+
 ### Calls
 
 A boxed function always rides an `EventPort`, on every transport, because the arguments of a call can carry revived live values, which are not structured cloneable.
 
-Calling the revived function boxes the arguments, creates a fresh return port, and posts both on the function's port.\
+Calling the revived function creates a fresh return port and posts it with the arguments on the function's port.\
 The original side calls your function with the revived arguments, awaits it, and posts `{ type: 'return', value }` or `{ type: 'throw', error }` on the return port, which then closes.\
 That is the whole protocol, and it is why every call is exactly one round trip.
 

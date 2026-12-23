@@ -22,7 +22,7 @@ import { createTypedEventTarget } from '../utils/typed-event-target.js'
 import { getTransferableObjects } from '../utils/transferable.js'
 import { registerOsraMessageListener, sendOsraMessage } from '../utils/transport.js'
 import { runTeardown } from '../utils/teardown.js'
-import { markPortsShipped } from '../revivables/message-port.js'
+import { notePortsMoved } from '../revivables/message-port.js'
 import {
   asExposed, binaryNegotiation, createConnectionQueue, isContextual,
   mergeRevivableModules, normalizeTransport, CONTEXT,
@@ -128,9 +128,13 @@ export const startConnections = <
   const sendEnvelope = (message: MessageVariant, targetOrigin: string = origin) => {
     const envelope = { [OSRA_KEY]: key, name, uuid, ...message }
     const transferables = canTransfer ? getTransferableObjects(envelope) : []
-    sendOsraMessage(transport, envelope, targetOrigin, transferables)
-    // after the post, not before: a local end whose peer was just handed over may close now
-    markPortsShipped(transferables, canTransfer)
+    try {
+      sendOsraMessage(transport, envelope, targetOrigin, transferables)
+    } catch (error) {
+      // A connection also ends when its transport is gone
+      if (message.type !== 'close') throw error
+    }
+    notePortsMoved(transferables)
   }
 
   const sendMessage = (message: MessageVariant, targetOrigin?: string) => {

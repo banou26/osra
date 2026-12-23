@@ -4,7 +4,7 @@ import type { MessageContext } from '../../src/utils/transport'
 
 import { expect } from 'chai'
 
-import { expose, relay } from '../../src/index'
+import { expose, identity, relay } from '../../src/index'
 import { EventChannel } from '../../src/utils/event-channel'
 import { OSRA_BOX, OSRA_KEY, OSRA_DEFAULT_KEY } from '../../src/types'
 import { makeJsonTransport } from './utils'
@@ -242,24 +242,26 @@ export const earlyPortMessageBuffersBelowPendingCap = async () => {
   expect(peer.taken[0]!.messages).to.deep.equal(['early', 'follow-up'])
 }
 
+/** `refuses` decides about each message of a port. */
+const refusing = (transport: Transport, refuses: () => boolean) => ({
+  ...transport,
+  emit: (message: Message) => {
+    if (message.type === 'message' && refuses()) throw new Error('refused')
+    ;(transport as unknown as { emit: (message: Message) => void }).emit(message)
+  },
+}) as Transport
+
 /** A port whose first messages the transport refuses never crosses, and must leave nothing that counts against the cap. */
 export const refusedPortsLeaveNothingPending = async () => {
   const { a, b } = transportPair(true)
   let refuses = false
-  const refusing = {
-    ...a,
-    emit: (message: Message) => {
-      if (refuses && message.type === 'message') throw new Error('refused')
-      ;(a as unknown as { emit: (message: Message) => void }).emit(message)
-    },
-  } as Transport
   const api = {
     take: async (_port: unknown) => {},
     // over this transport the value arrives before the message that brings its promise
     early: async () => ({ later: Promise.resolve('arrived') }),
   }
   expose(api, { transport: b })
-  const remote = await expose<typeof api>({}, { transport: refusing })
+  const remote = await expose<typeof api>({}, { transport: refusing(a, () => refuses) })
   for (let i = 0; i < PENDING_PORT_LIMIT; i++) {
     const { port1, port2 } = new EventChannel<string, string>()
     port1.postMessage('waiting')
@@ -270,6 +272,276 @@ export const refusedPortsLeaveNothingPending = async () => {
   }
   const { later } = await remote.early()
   expect(await Promise.race([later, new Promise(resolve => setTimeout(resolve, 500, 'dropped'))])).to.equal('arrived')
+}
+
+const outcome = (promise: Promise<unknown>) => Promise.race([
+  promise.catch((error: Error) => error.message),
+  new Promise(resolve => setTimeout(resolve, 500, 'waits')),
+])
+
+/** The peer delivers in order and takes our word for what it knows, so a message that never left must not count. */
+export const aRefusedMessageFailsItsCallAlone = async () => {
+  const { a, b } = transportPair(false)
+  let refuses = false
+  const once = () => {
+    const refused = refuses
+    refuses = false
+    return refused
+  }
+  const api = {
+    nameOf: async (thing: { name: string }) => thing.name,
+    refusedAnswer: async () => {
+      refuses = true
+      return 'never leaves'
+    },
+  }
+  expose(api, { transport: refusing(b, once) })
+  const remote = await expose<typeof api>({}, { transport: refusing(a, once) })
+
+  const thing = identity({ name: 'thing' })
+  refuses = true
+  expect(await outcome(remote.nameOf(thing)), 'the refused call').to.equal('refused')
+  expect(await outcome(remote.nameOf(thing)), 'the next one').to.equal('thing')
+  expect(await outcome(remote.refusedAnswer()), 'a refused answer').to.equal('refused')
+}
+
+/** A transport that is gone refuses every message, and nobody may wait for the answer to one. */
+export const aTransportThatIsGoneKeepsNobodyWaiting = async () => {
+  const { a, b } = transportPair(false)
+  let gone = false
+  let stopped: unknown
+  const api = {
+    numbers: async () => new ReadableStream<number>({
+      pull: async controller => {
+        await new Promise(resolve => setTimeout(resolve, 10))
+        controller.enqueue(1)
+      },
+      cancel: reason => { stopped = reason },
+    }, { highWaterMark: 0 }),
+    sink: async () => new WritableStream({ write: () => { gone = true } }),
+  }
+  expose(api, { transport: refusing(b, () => gone) })
+  const remote = await expose<typeof api>({}, { transport: refusing(a, () => gone) })
+  await (await remote.numbers()).getReader().read()
+  const sink = await remote.sink()
+  gone = true
+  expect(await outcome(remote.sink()), 'a call').to.equal('refused')
+  expect(await outcome(sink.abort('enough')), 'an abort').to.equal(undefined)
+  await new Promise(resolve => setTimeout(resolve, 100))
+  expect((stopped as Error | undefined)?.message, 'what feeds the stream').to.equal('refused')
+
+  // Written, and the word of it cannot leave: an unhandled rejection there would end a node process
+  gone = false
+  const written = (await remote.sink()).getWriter().write('one')
+  expect(await outcome(written)).to.equal('waits')
+  expect(gone).to.equal(true)
+}
+
+/** What runs while a message is sent may post on the same port: a getter in it, or the transport itself. */
+export const callsMadeWhileOneIsSentAreAnswered = async () => {
+  const { a, b } = transportPair(false)
+  let during: (() => void) | undefined
+  const api = { echo: async (value: string) => value }
+  expose(api, { transport: b })
+  const remote = await expose<typeof api>({}, {
+    transport: {
+      ...a,
+      emit: (message: Message) => {
+        const run = during
+        during = undefined
+        run?.()
+        ;(a as unknown as { emit: (message: Message) => void }).emit(message)
+      },
+    } as Transport,
+  })
+  let nested!: Promise<string>
+  during = () => { nested = remote.echo('nested') }
+  const first = remote.echo('first')
+  expect(await Promise.all([first, nested, remote.echo('second')].map(call => outcome(call)))).to.deep.equal(['first', 'nested', 'second'])
+
+  // The number of the refused one goes to the next call
+  during = () => {
+    nested = remote.echo('nested')
+    throw new Error('refused')
+  }
+  const refused = remote.echo('never')
+  expect(await Promise.all([refused, nested, remote.echo('third')].map(call => outcome(call)))).to.deep.equal(['refused', 'nested', 'third'])
+}
+
+/** A reader asks for more chunks as it goes. When that is refused, what has arrived is still there to read. */
+export const aRefusedRequestForMoreKeepsWhatHasArrived = async () => {
+  const { a, b } = transportPair(false)
+  let refuses = 0
+  let cancelled = 0
+  const api = {
+    numbers: async () => {
+      let next = 0
+      return new ReadableStream<number>({
+        pull: controller => { controller.enqueue(next++) },
+        cancel: () => { cancelled++ },
+      }, { highWaterMark: 0 })
+    },
+  }
+  expose(api, { transport: b })
+  const remote = await expose<typeof api>({}, { transport: refusing(a, () => refuses-- === 1) })
+  const readAll = async (stream: ReadableStream<number>) => {
+    const reader = stream.getReader()
+    for (let count = 0; ; count++) {
+      const read = await reader.read().catch((error: Error) => error.message)
+      if (typeof read === 'string') return [count, read]
+    }
+  }
+
+  const stream = await remote.numbers()
+  await new Promise(resolve => setTimeout(resolve, 50))
+  refuses = 1
+  const [count, error] = await readAll(stream)
+  expect([count, error], 'the first eight and the reason').to.deep.equal([8, 'refused'])
+
+  // The very first request, just after the call itself
+  refuses = 2
+  const answer = await outcome(remote.numbers())
+  expect(answer).to.be.instanceOf(ReadableStream)
+  expect(await readAll(answer as ReadableStream<number>)).to.deep.equal([0, 'refused'])
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(cancelled).to.equal(2)
+}
+
+/** The word of the end cannot leave, and the end happens all the same. */
+export const aConnectionEndsWithoutItsTransport = async () => {
+  const { a, b } = transportPair(false)
+  let gone = false
+  const orGone = (transport: Transport): Transport => ({
+    ...transport,
+    emit: (message: Message) => {
+      if (gone) throw new Error('gone')
+      ;(transport as unknown as { emit: (message: Message) => void }).emit(message)
+    },
+  }) as Transport
+  const api = {
+    never: () => new Promise<void>(() => {}),
+    silent: async () => new ReadableStream(),
+    stuck: async () => new WritableStream({ write: () => new Promise(() => {}) }),
+  }
+  expose(api, { transport: b })
+  const ending = new AbortController()
+  const remote = await expose<typeof api>({}, { transport: orGone(a), unregisterSignal: ending.signal })
+  const waiting = [remote.never(), (await remote.silent()).getReader().read(), (await remote.stuck()).getWriter().write('one')]
+  await new Promise(resolve => setTimeout(resolve, 20))
+  gone = true
+  ending.abort()
+  expect(await Promise.all(waiting.map(call => outcome(call)))).to.deep.equal(Array(3).fill('osra: connection closed'))
+
+  const { a: c } = transportPair(false)
+  expect(await outcome(expose({}, { transport: orGone(c), remoteUuid: crypto.randomUUID() }))).to.equal('gone')
+}
+
+const threeMessages = (port: MessagePort) => new Promise<unknown[]>(resolve => {
+  const messages: unknown[] = []
+  port.addEventListener('message', ({ data }) => { if (messages.push(data) === 3) resolve(messages) })
+  port.start()
+})
+
+export const aRefusedPortCanBeSentAgain = async () => {
+  const { a, b } = transportPair(false)
+  let refuses = false
+  const api = { take: threeMessages }
+  expose(api, { transport: b })
+  const remote = await expose<typeof api>({}, { transport: refusing(a, () => refuses) })
+  // Refused with a message that waits in the port, and with the call that brings it
+  for (const waiting of [1, 0]) {
+    const { port1, port2 } = new EventChannel<string, string>()
+    const messages = ['one', 'two', 'three']
+    const post = (count: number) => { for (const message of messages.splice(0, count)) port1.postMessage(message) }
+    post(waiting)
+    refuses = true
+    expect(await outcome(remote.take(port2 as unknown as MessagePort))).to.equal('refused')
+    refuses = false
+    post(1)
+    const taken = remote.take(port2 as unknown as MessagePort)
+    post(2)
+    expect(await outcome(taken)).to.deep.equal(['one', 'two', 'three'])
+  }
+}
+
+/** What arrives for a port that was passed on leaves over the next connection. When that refuses it, the first one carries on. */
+export const aPortPassedOnToAConnectionThatRefuses = async () => {
+  const [first, second] = [transportPair(false), transportPair(false)]
+  const heard: unknown[] = []
+  let refuses = false
+  const last = {
+    take: async (port: MessagePort) => {
+      port.addEventListener('message', ({ data }) => { heard.push(data) })
+      port.start()
+    },
+  }
+  expose(last, { transport: second.b })
+  const onward = await expose<typeof last>({}, { transport: refusing(second.a, () => refuses) })
+  const middle = {
+    pass: async (port: MessagePort) => {
+      port.addEventListener('messageerror', () => { heard.push('refused') })
+      await onward.take(port)
+    },
+    ping: async () => 'pong',
+  }
+  expose(middle, { transport: first.b })
+  const remote = await expose<typeof middle>({}, { transport: first.a })
+  const { port1, port2 } = new EventChannel<string, string>()
+  await remote.pass(port2 as unknown as MessagePort)
+  for (const message of ['one', 'two', 'three']) {
+    refuses = message === 'two'
+    port1.postMessage(message)
+    expect(await outcome(remote.ping())).to.equal('pong')
+  }
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(heard).to.deep.equal(['one', 'refused', 'three'])
+}
+
+export const aPortCrossesItsOwnChannel = async () => {
+  const { a, b } = transportPair(false)
+  const heard: unknown[] = []
+  const api = {
+    take: async (port: MessagePort) => {
+      port.addEventListener('message', ({ data }) => { heard.push(typeof (data as { again: unknown }).again) })
+      port.start()
+    },
+  }
+  expose(api, { transport: b })
+  const remote = await expose<typeof api>({}, { transport: a })
+  const { port1, port2 } = new EventChannel<unknown, unknown>()
+  await remote.take(port2 as unknown as MessagePort)
+  port1.postMessage({ again: port2 })
+  await new Promise(resolve => setTimeout(resolve, 50))
+  expect(heard).to.deep.equal(['object'])
+}
+
+export const aPortSentToTwoPeersReachesBoth = async () => {
+  const { port1, port2 } = new EventChannel<string, string>()
+  const heard: Promise<unknown[]>[] = []
+  for (const { a, b } of [transportPair(false), transportPair(false)]) {
+    const api = { take: threeMessages }
+    expose(api, { transport: b })
+    const remote = await expose<typeof api>({}, { transport: a })
+    heard.push(remote.take(port2 as unknown as MessagePort))
+  }
+  for (const message of ['one', 'two', 'three']) port1.postMessage(message)
+  expect(await outcome(Promise.all(heard))).to.deep.equal([['one', 'two', 'three'], ['one', 'two', 'three']])
+}
+
+/** What was posted before a port crosses stays ahead of what is posted after, and what cannot cross throws where it is posted. */
+export const messagesKeepTheirOrderWhileTheirPortCrosses = async () => {
+  const { a, b } = transportPair(false)
+  const api = { take: threeMessages }
+  expose(api, { transport: b })
+  const remote = await expose<typeof api>({}, { transport: a })
+  const { port1, port2 } = new EventChannel<unknown, unknown>()
+  port1.postMessage('long before')
+  await new Promise(resolve => setTimeout(resolve))
+  port1.postMessage('just before')
+  const messages = remote.take(port2 as unknown as MessagePort)
+  expect(() => port1.postMessage({ get value() { throw new Error('cannot cross') } })).to.throw('cannot cross')
+  port1.postMessage('after')
+  expect(await messages).to.deep.equal(['long before', 'just before', 'after'])
 }
 
 export const earlyPortMessageDroppedAtPendingCap = async () => {

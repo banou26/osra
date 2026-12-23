@@ -110,7 +110,11 @@ const remote = await expose<Api>({}, { transport: cborTransport(socket) })
 // over anything else that carries bytes, here an FKN room
 const remote = await expose<Api>({}, {
   transport: cborTransport({
-    emit: bytes => { room.send(bytes) },
+    emit: bytes => {
+      // more than it takes by default, and `send` says so too late for osra
+      if (bytes.byteLength > 196_000) throw new RangeError('too large for a room')
+      room.send(bytes)
+    },
     receive: listener => {
       room.on(event => { if (event.type === 'bytes') listener(event.message.bytes) })
     }

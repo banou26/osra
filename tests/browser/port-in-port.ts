@@ -534,7 +534,7 @@ export const throwingBoxMarkerRollsBackWalk = async () => {
     },
   )
 
-  expect(() => boxMessage(evilBox as never, context, { quoteAll: true })).to.throw('boom-marker')
+  expect(() => boxMessage(evilBox as never, context, () => {})).to.throw('boom-marker')
   expect(reads).to.equal(3)
   expect(committed).to.equal(0)
   expect(rolledBack).to.equal(1)
@@ -675,9 +675,9 @@ export const threeLayerNestedQuotedBoxesRoundTrip = async () => {
   }
 
   const layer0 = recursiveBox(input, context) as unknown as Record<string, unknown>
-  const layer1 = boxMessage(layer0 as never, context, { quoteAll: true }) as unknown as Record<string, unknown>
-  const layer2 = boxMessage(layer1 as never, context, { quoteAll: true }) as unknown as Record<string, unknown>
-  const layer3 = boxMessage(layer2 as never, context, { quoteAll: true }) as unknown as Record<string, unknown>
+  const layer1 = boxMessage(layer0 as never, context, () => {}) as unknown as Record<string, unknown>
+  const layer2 = boxMessage(layer1 as never, context, () => {}) as unknown as Record<string, unknown>
+  const layer3 = boxMessage(layer2 as never, context, () => {}) as unknown as Record<string, unknown>
 
   const whenL3 = layer3.when as Record<string, unknown>
   expect(whenL3[OSRA_BOX]).to.equal('quoted')
@@ -747,7 +747,7 @@ export const circularBoxUnderQuotingThrowsAndRollsBack = async () => {
   }
   circularRevivable.self = circularRevivable
 
-  expect(() => boxMessage(circularRevivable as never, context, { quoteAll: true })).to.throw(
+  expect(() => boxMessage(circularRevivable as never, context, () => {})).to.throw(
     TypeError,
     /circular structure/,
   )
@@ -763,7 +763,7 @@ export const circularBoxUnderQuotingThrowsAndRollsBack = async () => {
   }
   ;(circularQuoted.value as Record<string, unknown>).self = circularQuoted
 
-  expect(() => boxMessage(circularQuoted as never, context, { quoteAll: true })).to.throw(
+  expect(() => boxMessage(circularQuoted as never, context, () => {})).to.throw(
     TypeError,
     /circular structure/,
   )
@@ -1096,6 +1096,68 @@ export const userRevivableShapedObjectsPreservedAtEveryEntryPoint = async (trans
   expect(await makeTimeout(reason, 'abort reason'), 'abort reason').to.deep.equal(payload())
 }
 
+/** To the connection that carries them, the messages of one that runs inside it are data, boxes and all. */
+export const aConnectionInsideAnother = async (transport: Transport) => {
+  // What a message looks like to the outer connection
+  type Data = Record<string, string>
+  type Deliver = (message: Data) => void
+  const inner = {
+    add: async (a: number, b: number) => a + b,
+    twice: async (times: (n: number) => Promise<number>) => await times(1) + await times(2),
+  }
+  const through = (emit: Deliver) => {
+    const listeners = new Set<Deliver>()
+    return {
+      deliver: (message: Data) => { for (const listener of listeners) listener(message) },
+      transport: {
+        emit: (message: Message) => emit(message as unknown as Data),
+        receive: (listener: (message: Message, context: MessageContext) => void) => {
+          listeners.add(message => listener(message as unknown as Message, {}))
+        },
+      },
+    }
+  }
+  const streamed = () => {
+    let push!: Deliver
+    const stream = new ReadableStream<Data>({ start: controller => { push = message => controller.enqueue(message) } })
+    return { stream, push }
+  }
+  const drain = async (stream: ReadableStream<Data>, deliver: Deliver) => {
+    const reader = stream.getReader()
+    for (let read = await reader.read(); !read.done; read = await reader.read()) deliver(read.value)
+  }
+  const value = {
+    inCalls: async (back: (message: Data) => Promise<void>) => {
+      const { deliver, transport } = through(message => { back(message).catch(() => {}) })
+      expose(inner, { transport })
+      return async (message: Data) => deliver(message)
+    },
+    inStreams: async (there: ReadableStream<Data>) => {
+      const { stream, push } = streamed()
+      const { deliver, transport } = through(push)
+      expose(inner, { transport })
+      drain(there, deliver).catch(() => {})
+      return stream
+    },
+  }
+  expose(value, { transport })
+  const remote = await expose<typeof value>({}, { transport })
+  const check = async (transport: Transport, label: string) => {
+    const { add, twice } = await makeTimeout(expose<typeof inner>({}, { transport }), label)
+    expect(await makeTimeout(add(1, 2), label), label).to.equal(3)
+    expect(await makeTimeout(twice(async n => n * 10), label), label).to.equal(30)
+  }
+
+  const calls = through(message => { forward(message).catch(() => {}) })
+  const forward = await remote.inCalls(async message => calls.deliver(message))
+  await check(calls.transport, 'inside calls')
+
+  const { stream, push } = streamed()
+  const streams = through(push)
+  drain(await remote.inStreams(stream), streams.deliver).catch(() => {})
+  await check(streams.transport, 'inside streams')
+}
+
 export const boxingAnOsraBoxTwiceLeavesItUntouched = async () => {
   const context: RevivableContext<readonly RevivableModule[]> = {
     transport: { isJson: true, emit: () => {}, receive: () => {} },
@@ -1109,6 +1171,10 @@ export const boxingAnOsraBoxTwiceLeavesItUntouched = async () => {
   expect(twice.when).to.equal(once.when)
   const revived = recursiveRevive(twice as never, context) as unknown as { when: Date }
   expect(revived.when).to.be.instanceOf(Date)
+  // Also when a transport, taking out a message, runs code that boxes
+  let within: unknown
+  boxMessage(0, context, () => { within = (recursiveBox(once as never, context) as unknown as { when: object }).when })
+  expect(within).to.equal(once.when)
 
   const foreign = recursiveBox({ when: fakeDate() } as never, context) as unknown as { when: Record<string, unknown> }
   expect(foreign.when[OSRA_BOX]).to.equal('quoted')

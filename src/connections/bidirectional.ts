@@ -87,11 +87,7 @@ export const startBidirectionalConnection = <
     }
   })
 
-  send({
-    type: 'init',
-    remoteUuid,
-    data: boxMessage(value, revivableContext)
-  })
+  boxMessage(value, revivableContext, data => send({ type: 'init', remoteUuid, data }))
 
   return {
     revivableContext,

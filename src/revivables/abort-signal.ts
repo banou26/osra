@@ -9,6 +9,7 @@ import { onTeardown } from '../utils/teardown.js'
 import {
   createRevivableChannel,
   holdPort,
+  postLast,
   revive as reviveMessagePort,
 } from './message-port.js'
 
@@ -56,7 +57,7 @@ export const box = <T extends AbortSignal, T2 extends RevivableContext>(
   // No function here may mention `value`: the connection would hold it, and it would never be collected
   const source = new WeakRef(value)
   const finish = (message: AbortMessage) => {
-    localPort.postMessage(message)
+    postLast(localPort, message)
     localPort.close()
     removeTeardown()
     untrack()

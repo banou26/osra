@@ -53,6 +53,9 @@ await each(
 
 Throwing inside the function will propagate to the other context as per [Errors and Lifecycle](/guides/lifecycle/).
 
+A call reads its arguments right as you make it, the way `postMessage()` does, so you can fill the same buffer again for the next one.\
+An argument or a return value that turns out not to be sendable rejects its own call and no other.
+
 One thing to remember is that, every function call creates a round trip. So if performance is a concern, consider batching calls and values together instead of making many function calls.
 
 ## Promises

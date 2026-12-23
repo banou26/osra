@@ -2,7 +2,7 @@ import type { Transport } from '../../src'
 
 import { expect } from 'chai'
 
-import { expose, identity } from '../../src/index'
+import { expose, identity, transfer } from '../../src/index'
 
 export const sameReferenceAcrossArgs = async (transport: Transport) => {
   const value = async (a: () => number, b: () => number) => a === b
@@ -255,4 +255,25 @@ export const failedSendDoesNotStrandTheIdentityRecord = async (transport: Transp
   await expect(remote.take(identity(obj), circular)).to.be.rejected
   // the peer was never told about the id, so this send has to carry the payload again
   expect(await remote.take(identity(obj))).to.equal(1)
+}
+
+/** A chunk that the platform refuses has not left, so the other side does not know the reference in it and gets it in full next time. */
+export const aReferenceInARefusedChunkIsSentAgain = async (transport: Transport) => {
+  const thing = identity({ name: 'thing' })
+  const spent = new ArrayBuffer(1)
+  structuredClone(spent, { transfer: [spent] })
+  const value = {
+    things: async () => new ReadableStream({
+      start: controller => {
+        controller.enqueue({ thing, bytes: transfer(spent) })
+        controller.close()
+      },
+    }),
+    thing: async () => thing,
+  }
+  expose(value, { transport })
+  const remote = await expose<typeof value>({}, { transport })
+  await (await remote.things()).getReader().read().catch(() => {})
+  const later = await Promise.race([remote.thing(), new Promise<{ name: string }>(resolve => setTimeout(resolve, 1_000, { name: 'waits' }))])
+  expect(later.name).to.equal('thing')
 }

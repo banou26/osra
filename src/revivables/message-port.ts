@@ -9,7 +9,7 @@ import type {
 
 import { BoxBase } from './utils.js'
 import { recursiveRevive } from './index.js'
-import { boxMessage } from './walk.js'
+import { boxMessage, onBoxWalkSettled } from './walk.js'
 import { getTransferableObjects } from '../utils/transferable.js'
 import { canTransferTransport } from '../utils/type-guards.js'
 import { EventChannel, EventPort } from '../utils/event-channel.js'
@@ -60,7 +60,12 @@ type PortRouting = {
   buffer: Map<number, Messages>
   /** Next outgoing seq to stamp on this side's messages for the port. */
   outSeq: number
+  /** Numbers of messages that were refused, for the next ones: the peer delivers in order, and would wait for them. */
+  unused?: number[]
 }
+
+/** Taken before the message leaves, since what runs then, like a getter in it, may post on the same port. */
+const takeSeq = (port: PortRouting): number => port.unused?.pop() ?? port.outSeq++
 
 // caps the per-port reorder buffer so a peer that never sends the awaited seq can't grow it without bound - overflow fails the port closed instead of wedging it silently
 const REORDER_LIMIT = 2048
@@ -116,8 +121,6 @@ const drainPort = (port: PortRouting): void => {
     port.handler(next)
   }
 }
-
-const nextOutSeq = (context: RevivableContext, portId: Uuid): number => getPort(getState(context), portId).outSeq++
 
 const registerPortHandler = (
   context: RevivableContext,
@@ -177,9 +180,9 @@ export const isType = (value: unknown): value is MessagePort | EventPort<Structu
 const sendClose = (context: RevivableContext, portId: Uuid) => {
   try {
     // the close MUST carry the next seq so it stays ordered after this side's data messages, which it would otherwise drop
-    // a missing routing entry means the port is already torn down, so `seq: port ? port.outSeq++ : 0` reads it without resurrecting routing state (do not switch to getPort here)
+    // a missing routing entry means the port is already torn down, so `seq: port ? takeSeq(port) : 0` reads it without resurrecting routing state (do not switch to getPort here)
     const port = getState(context).ports.get(portId)
-    context.sendMessage({ type: 'message-port-close', remoteUuid: context.remoteUuid, portId, seq: port ? port.outSeq++ : 0 })
+    context.sendMessage({ type: 'message-port-close', remoteUuid: context.remoteUuid, portId, seq: port ? takeSeq(port) : 0 })
   } catch {}
 }
 
@@ -188,7 +191,7 @@ const postRevived = <T>(port: AnyPort<T>, data: T) => {
   if (port instanceof EventPort) { port.postMessage(data); return }
   const transferables = getTransferableObjects(data)
   port.postMessage(data, transferables)
-  markPortsShipped(transferables)
+  notePortsMoved(transferables)
 }
 
 /** Revives an inbound port message and hands it to `deliver`, or drops it and calls `onError`.
@@ -205,44 +208,56 @@ const reviveInbound = <T>(
   deliver: (revived: T) => void,
   onError: () => void,
 ): void => {
-  let revived: T
   try {
-    revived = recursiveRevive(data, context) as T
+    // a port that leads on over another connection sends in here, which can fail as well
+    deliver(recursiveRevive(data, context) as T)
   } catch (error) {
     onError()
     globalThis.reportError?.(error)
-    return
   }
-  deliver(revived)
 }
 
-/** Payloads that are already boxed, so the port listener forwards them as they are.
- *
- *  `function` has to box eagerly (the args must be snapshotted in the caller's synchronous frame,
- *  before user code can mutate them), and the port would otherwise walk the very same value again:
- *  boxes short-circuit, but every plain container in between is rebuilt and every leaf re-dispatched
- *  through the whole module list, in both directions. `EventPort.postMessage` hands the peer the same
- *  object reference, which is what makes the mark findable on the other side. */
-const preBoxedPayloads = new WeakSet<object>()
+/** What `postOwn` has boxed already. */
+const boxedMessages = new WeakSet<object>()
 
-const isMarkable = (value: unknown): value is object =>
-  value !== null && (typeof value === 'object' || typeof value === 'function')
+/** Sends on over the connection what is posted on a port. */
+const sendOver = (context: RevivableContext, portId: Uuid) => (data: unknown): void => {
+  const send = (boxed: Capable) => {
+    const port = getPort(getState(context), portId)
+    const seq = takeSeq(port)
+    try {
+      context.sendMessage({ type: 'message', remoteUuid: context.remoteUuid, data: boxed, portId, seq })
+    } catch (error) {
+      (port.unused ??= []).push(seq)
+      throw error
+    }
+  }
+  if (boxedMessages.delete(data as object)) send(data as Capable)
+  else boxMessage(data as Capable, context, send)
+}
 
-/** Post a payload that is already boxed. Anything else must go through `postMessage` as usual. */
-export const postPreBoxed = (
-  port: MessagePort,
-  boxed: Capable,
-  transferables?: Transferable[],
+/** Posts a call or its answer, boxed: the port may be one that a `messagePort` module of the app brought, alone or around osra's. */
+export const postOwn = (port: AnyPort<any>, message: Capable, context: RevivableContext): void => {
+  boxMessage(message, context, boxed => {
+    boxedMessages.add(boxed as object)
+    port.postMessage(boxed)
+  })
+}
+
+/** Posts a message that ends something, for which the other side waits. When it cannot cross, `instead` goes out: by default the same
+ *  without its reason. */
+export const postLast = <T, TMessage extends T>(
+  port: AnyPort<T>,
+  message: TMessage,
+  instead: (error: unknown) => T = () => ({ ...message, reason: undefined }),
 ): void => {
-  if (isMarkable(boxed)) preBoxedPayloads.add(boxed)
-  port.postMessage(boxed, transferables ?? [])
+  try {
+    port.postMessage(message)
+  } catch (error) {
+    // Refused as well when the transport itself is gone, and then nobody waits
+    try { port.postMessage(instead(error)) } catch {}
+  }
 }
-
-/** Consumes the mark: a value posted twice is boxed the second time, as it must be. */
-const boxUnlessPreBoxed = <TContext extends RevivableContext>(data: Capable, context: TContext): Capable =>
-  isMarkable(data) && preBoxedPayloads.delete(data)
-    ? data
-    : boxMessage(data, context, { quoteAll: true })
 
 export const box = <T, T2 extends RevivableContext = RevivableContext>(
   value: StructurableTransferablePort<T>,
@@ -261,14 +276,17 @@ export const box = <T, T2 extends RevivableContext = RevivableContext>(
   const state = getState(context)
   const liveRef: AnyPort<T> = value
   const portId: Uuid = globalThis.crypto.randomUUID()
+  const send = sendOver(context, portId)
 
   let cleanedUp = false
   const performCleanup = () => {
     if (cleanedUp) return
     cleanedUp = true
     tombstonePort(state, portId)
-    liveRef.removeEventListener('message', outgoingListener as EventListener)
-    if (liveRef instanceof EventPort) liveRef._onClose = undefined
+    if (liveRef instanceof EventPort) {
+      liveRef._senders = liveRef._senders.filter(other => other !== send)
+      liveRef._onClose = undefined
+    } else liveRef.removeEventListener('message', outgoingListener as EventListener)
   }
 
   const handler = (message: Messages) => {
@@ -283,37 +301,25 @@ export const box = <T, T2 extends RevivableContext = RevivableContext>(
   }
 
   function outgoingListener({ data }: MessageEvent<Capable>) {
-    let boxed: Capable
     try {
-      boxed = boxUnlessPreBoxed(data, context)
+      send(data)
     } catch (error) {
       globalThis.reportError?.(error)
-      return
     }
-    context.sendMessage({
-      type: 'message',
-      remoteUuid: context.remoteUuid,
-      data: boxed,
-      portId,
-      seq: nextOutSeq(context, portId),
-    })
   }
 
-  liveRef.addEventListener('message', outgoingListener as EventListener)
-  try {
-    // an EventPort sends what it already holds right here, and the transport may refuse that
-    liveRef.start()
-  } catch (error) {
-    performCleanup()
-    throw error
-  }
-
+  // The message that carries the port may not leave after all
+  onBoxWalkSettled(() => {}, performCleanup)
   if (liveRef instanceof EventPort) {
+    liveRef._forward(send)
     liveRef._onClose = () => {
       if (cleanedUp) return
       sendClose(context, portId)
       performCleanup()
     }
+  } else {
+    liveRef.addEventListener('message', outgoingListener as EventListener)
+    liveRef.start()
   }
 
   registerPortHandler(context, portId, handler)
@@ -326,61 +332,29 @@ export const revive = <T extends Capable, T2 extends RevivableContext>(
   context: T2,
 ): TypedMessagePort<T> => {
   if ('port' in value) {
-    // Revived in the realm that made it, so it never travelled: release what its local end held
-    markPortsShipped([value.port as MessagePort], false)
     if (value.autoBox) return createProtocolPort<T>(value.port as TypedMessagePort<Capable>, context)
     return value.port
   }
   return reviveViaPortId<T>(value.portId, context, value.synthetic)
 }
 
-/** Wraps a real MessagePort so revivables can treat it like a transparent
- *  EventTarget that auto-boxes/revives - letting live values (Promises,
- *  Functions, …) ride a clone-only transport. */
-/** Whether the peer of a channel's local end has left this realm yet, and what the local end did
- *  in the meantime.
- *
- *  Gecko loses a message that was posted on a port BEFORE its peer was transferred to a worker if the
- *  sender closes within about a task of the transfer: post on port1, transfer port2, close port1 in
- *  the same tick, a microtask later or a `setTimeout(0)` later, and the worker never sees it. Posted
- *  after the transfer, the same message survives an immediate close, and Chromium and WebKit deliver
- *  it in every order, as the spec's "move the queue along with the port" says. Osra hits the losing
- *  order whenever a channel settles before its box has shipped, a signal aborted in the same tick as
- *  the call or a promise already resolved when it crossed, because the envelope carrying port2
- *  leaves in the microtask that delivers the EventPort message. Measured 2026-09-03 on Firefox 1532
- *  (Playwright), page to module worker; same-realm transfers are unaffected. So a local end holds
- *  its posts and its close until `markPortsShipped` sees the peer in a transfer list, then replays
- *  them in order, which is the order Gecko handles. */
-type Shipping = { shipped: boolean, pending: Array<() => void> }
+const movedRevivedPorts = new WeakMap<object, () => void>()
 
-const unshippedRemotes = new WeakMap<object, Shipping>()
-const transferredRevivedPorts = new WeakMap<object, () => void>()
-
-/** Called after a post with its transfer list: replays what the local end of every channel whose
- *  peer was in it did while unshipped, and notifies revived ports whose external end moved across
- *  a structured-clone boundary so GC of the neutered wrapper does not tear down the tunnel. */
-export const markPortsShipped = (transferables: readonly Transferable[], transferred = true): void => {
+/** Called after a post with its transfer list. A revived port that has moved on to another realm leaves an empty wrapper here, and
+ *  the collection of that must not end the tunnel. */
+export const notePortsMoved = (transferables: readonly Transferable[]): void => {
   for (const transferable of transferables) {
-    const shipping = unshippedRemotes.get(transferable)
-    if (shipping) {
-      unshippedRemotes.delete(transferable)
-      shipping.shipped = true
-      for (const replay of shipping.pending.splice(0)) replay()
-    }
-    if (transferred) {
-      const onTransfer = transferredRevivedPorts.get(transferable)
-      if (onTransfer) {
-        transferredRevivedPorts.delete(transferable)
-        onTransfer()
-      }
-    }
+    movedRevivedPorts.get(transferable)?.()
+    movedRevivedPorts.delete(transferable)
   }
 }
 
+/** Wraps a real MessagePort so revivables can treat it like a transparent
+ *  EventTarget that auto-boxes/revives - letting live values (Promises,
+ *  Functions, …) ride a clone-only transport. */
 const createProtocolPort = <T>(
   port: TypedMessagePort<Capable>,
   ctx: RevivableContext,
-  shipping?: Shipping,
 ): TypedMessagePort<T> => {
   const target = new EventTarget() as TypedMessagePort<T>
   const onMessage = ({ data }: MessageEvent<Capable>): void => {
@@ -403,27 +377,18 @@ const createProtocolPort = <T>(
   port.addEventListener('messageerror', onMessageError as EventListener)
   port.addEventListener('close', onClose as EventListener)
   target.postMessage = (data: T, opt?: Transferable[] | StructuredSerializeOptions) => {
-    const boxed = boxMessage(data as Capable, ctx)
-    const transferables = getTransferableObjects(boxed)
-    const extra = Array.isArray(opt) ? opt : []
-    const transferList = extra.length ? [...transferables, ...extra] : transferables
-    const post = () => {
-      port.postMessage(boxed, transferList)
-      markPortsShipped(transferList)
-    }
-    if (shipping && !shipping.shipped) { shipping.pending.push(post); return }
-    post()
+    boxMessage(data as Capable, ctx, boxed => {
+      const transferables = [...getTransferableObjects(boxed), ...(Array.isArray(opt) ? opt : [])]
+      port.postMessage(boxed, transferables)
+      notePortsMoved(transferables)
+    })
   }
   target.start = () => port.start()
-  const close = () => {
+  target.close = () => {
     port.removeEventListener('message', onMessage)
     port.removeEventListener('messageerror', onMessageError as EventListener)
     port.removeEventListener('close', onClose as EventListener)
     port.close()
-  }
-  target.close = () => {
-    if (shipping && !shipping.shipped) { shipping.pending.push(close); return }
-    close()
   }
   return target
 }
@@ -442,10 +407,8 @@ export const createRevivableChannel = <T extends Capable>(
     }
   }
   const { port1, port2 } = new MessageChannel() as unknown as TypedMessageChannel<Capable, Capable>
-  const shipping: Shipping = { shipped: false, pending: [] }
-  unshippedRemotes.set(port2, shipping)
   return {
-    localPort: createProtocolPort<T>(port1, context, shipping) as unknown as AnyPort<T>,
+    localPort: createProtocolPort<T>(port1, context) as unknown as AnyPort<T>,
     boxedRemote: box(port2 as unknown as StructurableTransferablePort<T>, context, { autoBox: true }),
   }
 }
@@ -516,22 +479,14 @@ const reviveViaPortId = <T extends Capable>(
     )
   }
 
+  const send = sendOver(context, portId)
   const internalPortListener = ({ data }: MessageEvent<T>) => {
-    let boxed: Capable
     try {
-      boxed = boxUnlessPreBoxed(data as Capable, context)
+      send(data)
     } catch (error) {
       userPortRef.deref()?.dispatchEvent(new Event('messageerror'))
       globalThis.reportError?.(error)
-      return
     }
-    context.sendMessage({
-      type: 'message',
-      remoteUuid: context.remoteUuid,
-      data: boxed,
-      portId,
-      seq: nextOutSeq(context, portId),
-    })
   }
 
   const unregisterGc = trackGc(userPort, () => {
@@ -540,7 +495,7 @@ const reviveViaPortId = <T extends Capable>(
   }, context)
 
   if (!(userPort instanceof EventPort)) {
-    transferredRevivedPorts.set(userPort, () => {
+    movedRevivedPorts.set(userPort, () => {
       transferred = true
       // Deref rather than closing over internalPort so synthetic EventChannels (same scope) keep no strong ref via V8 closure context
       pinnedInternal = internalPortRef.deref()
@@ -563,8 +518,11 @@ const reviveViaPortId = <T extends Capable>(
     }
   }
 
-  internalPort.addEventListener('message', internalPortListener as EventListener)
-  internalPort.start()
+  if (internalPort instanceof EventPort) internalPort._forward(send)
+  else {
+    internalPort.addEventListener('message', internalPortListener as EventListener)
+    internalPort.start()
+  }
 
   registerPortHandler(context, portId, handler)
 

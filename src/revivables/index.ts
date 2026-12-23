@@ -5,7 +5,7 @@ import type { MessageFields, Capable } from '../types.js'
 import { OSRA_BOX } from '../types.js'
 import { isRevivableBox } from './utils.js'
 import { hasQuotedBoxFields, isQuotedBox } from './quote.js'
-import { boxMessage, currentWalk } from './walk.js'
+import { boxMessage, currentWalk, type BoxWalk } from './walk.js'
 import * as arrayBuffer from './array-buffer.js'
 import * as date from './date.js'
 import * as headers from './headers.js'
@@ -127,8 +127,12 @@ const revivePath: object[] = []
 const PRODUCED_BOX: unique symbol = Symbol('osra.producedBox')
 
 const markProduced = (box: object): void => {
-  if (Object.isExtensible(box)) Object.defineProperty(box, PRODUCED_BOX, { value: true })
+  if (Object.isExtensible(box)) Object.defineProperty(box, PRODUCED_BOX, { value: currentWalk(), configurable: true })
 }
+
+/** Whether osra made this box: in a message only one made for that same message counts, see `BoxWalk.quoteAll`. */
+const isProduced = (box: object, walk: BoxWalk): boolean =>
+  Object.hasOwn(box, PRODUCED_BOX) && (!walk.quoteAll || (box as { [PRODUCED_BOX]?: BoxWalk })[PRODUCED_BOX] === walk)
 
 const isTrackable = (value: unknown): value is object =>
   value !== null && (typeof value === 'object' || typeof value === 'function')
@@ -211,7 +215,7 @@ export const recursiveBox = <
   // A primitive is never a box and never part of a cycle
   if (!isTrackable(value)) return boxDispatch(value, context)
   const revivableBox = isRevivableBox(value)
-  if (revivableBox && !walk.quoteAll && Object.hasOwn(value, PRODUCED_BOX)) return value as ReturnCastType
+  if (revivableBox && isProduced(value, walk)) return value as ReturnCastType
   const quote = revivableBox || isQuotedBox(value)
   if (walk.path.includes(value)) {
     throw new TypeError('osra: cannot serialize a circular structure - break the cycle or send the container by reference')

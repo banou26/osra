@@ -45,7 +45,11 @@ const remote = await expose<Api>({}, { transport: cborTransport(socket) })
 // over anything else that carries bytes, here an FKN room
 const remote = await expose<Api>({}, {
   transport: cborTransport({
-    emit: bytes => { room.send(bytes) },
+    emit: bytes => {
+      // more than it takes by default, and `send` says so too late for osra
+      if (bytes.byteLength > 196_000) throw new RangeError('too large for a room')
+      room.send(bytes)
+    },
     receive: listener => {
       room.on(event => { if (event.type === 'bytes') listener(event.message.bytes) })
     }
@@ -104,6 +108,13 @@ expose(
   }
 )
 ```
+
+## When a message cannot be sent
+
+`emit` may throw, for example when its socket is closed. The call, stream or promise that the message belongs to then fails with that error.\
+Only throw when the message has not left. osra takes it as never sent, and gives its number to the next one.
+
+osra does not look at a promise that `emit` returns. When a channel can refuse a message later, check first what it takes, as with the room above, or end the connection through [`unregisterSignal`](/guides/lifecycle/): the other side waits for the message that is missing.
 
 ## Relays
 

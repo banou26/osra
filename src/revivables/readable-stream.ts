@@ -7,6 +7,7 @@ import { isInTransfer, forceTransfer } from './transfer.js'
 import {
   createRevivableChannel,
   holdPort,
+  postLast,
   revive as reviveMessagePort,
   BoxedMessagePort,
   AnyPort
@@ -59,10 +60,10 @@ export const box = <T extends ReadableStream, T2 extends RevivableContext>(
   let pumping = false
   let finished = false
 
+  const failure = (error: unknown): PushMessage => ({ type: 'error', error: error as Capable })
   const finish = (message: PushMessage) => {
     finished = true
-    // The terminal itself can fail to box - still close so the peer's close arm errors the consumer instead of hanging it
-    try { localPort.postMessage(message) } catch {}
+    postLast(localPort, message, failure)
     localPort.close()
   }
 
@@ -73,7 +74,7 @@ export const box = <T extends ReadableStream, T2 extends RevivableContext>(
       let result: ReadableStreamReadResult<unknown>
       try { result = await reader.read() }
       catch (error) {
-        if (!finished) finish({ type: 'error', error: error as Capable })
+        if (!finished) finish(failure(error))
         return
       }
       if (finished) return
@@ -85,7 +86,7 @@ export const box = <T extends ReadableStream, T2 extends RevivableContext>(
       const chunk = transferChunks ? forceTransfer(result.value as Capable) : result.value as Capable
       try { localPort.postMessage({ type: 'chunk', value: chunk }) }
       catch (error) {
-        finish({ type: 'error', error: error as Capable })
+        finish(failure(error))
         reader.cancel(error).catch(() => {})
         return
       }
@@ -135,12 +136,32 @@ const reviveCredit = (port: AnyPort<Msg>, context: RevivableContext): ReadableSt
   let end: (() => void) | undefined
   /** Settles the open read. */
   let waiter: (() => void) | undefined
+  let controller!: ReadableStreamDefaultController
 
   // Unmeasurable chunk types (plain objects, Maps, ...) stay at the initial window - jumping to MAX with zero byte accounting is how memory blows up
   const targetWindow = () =>
     averageChunkBytes !== undefined
       ? Math.max(MIN_CREDIT_WINDOW, Math.min(MAX_CREDIT_WINDOW, Math.floor(CREDIT_BYTE_BUDGET / averageChunkBytes)))
       : INITIAL_CREDIT_WINDOW
+
+  const settle = () => {
+    waiter?.()
+    waiter = undefined
+  }
+
+  const endOnceRead = () => {
+    // Below 0 a chunk waits in the controller's own queue, its read was released meanwhile: an error would discard it
+    if (!end || done || buffered.length || controller.desiredSize! < 0) return
+    done = true
+    end()
+    settle()
+    port.close()
+  }
+  const endWith = (how: () => void) => {
+    end ??= how
+    endOnceRead()
+  }
+  const fail = (error: unknown) => endWith(() => controller.error(error))
 
   // Half-window hysteresis: ~one credit message per target/2 chunks.
   const topUp = () => {
@@ -149,30 +170,13 @@ const reviveCredit = (port: AnyPort<Msg>, context: RevivableContext): ReadableSt
     if (end || ahead > target / 2) return
     const n = target - ahead
     outstanding += n
-    port.postMessage({ type: 'credit', n })
-  }
-
-  const settle = () => {
-    waiter?.()
-    waiter = undefined
-  }
-
-  const endOnceRead = (controller: ReadableStreamDefaultController) => {
-    // Below 0 a chunk waits in the controller's own queue, its read was released meanwhile: an error would discard it
-    if (!end || done || buffered.length || controller.desiredSize! < 0) return
-    done = true
-    end()
-    settle()
-    queueMicrotask(() => port.close())
+    try { port.postMessage({ type: 'credit', n }) }
+    catch (error) { fail(error) }
   }
 
   return new ReadableStream({
-    start: (controller) => {
-      const endWith = (how: () => void) => {
-        end ??= how
-        endOnceRead(controller)
-      }
-      const fail = (error: unknown) => endWith(() => controller.error(error))
+    start: (own) => {
+      controller = own
       port.addEventListener('message', ({ data }) => {
         if (done || data instanceof Promise || !('type' in data)) return
         if (data.type === 'chunk') {
@@ -197,10 +201,10 @@ const reviveCredit = (port: AnyPort<Msg>, context: RevivableContext): ReadableSt
       port.addEventListener('close', () => fail(new Error('osra: connection closed')), { once: true })
       topUp()
     },
-    pull: (controller) => {
+    pull: () => {
       const hasChunk = buffered.length > 0
       if (hasChunk) controller.enqueue(buffered.shift())
-      endOnceRead(controller)
+      endOnceRead()
       topUp()
       if (hasChunk || done) return
       const release = holdPort(port, context)
@@ -215,9 +219,8 @@ const reviveCredit = (port: AnyPort<Msg>, context: RevivableContext): ReadableSt
       done = true
       buffered.length = 0
       settle()
-      port.postMessage({ type: 'cancel', reason: reason as Capable })
-      // Defer close so the cancel message dispatches before tear-down.
-      queueMicrotask(() => port.close())
+      postLast(port, { type: 'cancel', reason: reason as Capable })
+      port.close()
     },
     // No queue of its own, so that `pull` means that somebody reads: a stream dropped unread is not held, and cancels its source
   }, { highWaterMark: 0 })
@@ -231,7 +234,7 @@ const revivePull = (port: AnyPort<Msg>): ReadableStream => {
         if (done) return
         done = true
         try { controller.error(new Error('osra: a chunk failed to deserialize on this platform')) } catch {}
-        queueMicrotask(() => port.close())
+        port.close()
       })
       port.addEventListener('close', () => {
         if (done) return
@@ -248,7 +251,7 @@ const revivePull = (port: AnyPort<Msg>): ReadableStream => {
               done = true
               controller.close()
               port.postMessage({ type: 'cancel' })
-              queueMicrotask(() => port.close())
+              port.close()
             }
             else controller.enqueue(result.value)
             resolve()
@@ -262,8 +265,8 @@ const revivePull = (port: AnyPort<Msg>): ReadableStream => {
     }),
     cancel: (reason) => {
       done = true
-      port.postMessage({ type: 'cancel', reason: reason as Capable })
-      queueMicrotask(() => port.close())
+      postLast(port, { type: 'cancel', reason: reason as Capable })
+      port.close()
     },
   })
 }

@@ -2,7 +2,7 @@ import type { Transport } from '../utils/transport.js'
 
 import { OSRA_DEFAULT_KEY } from '../types.js'
 import { canTransferTransport, isEmitTransport, isReceiveTransport } from '../utils/type-guards.js'
-import { markPortsShipped } from '../revivables/message-port.js'
+import { notePortsMoved } from '../revivables/message-port.js'
 import { getTransferableObjects } from '../utils/transferable.js'
 import {
   registerOsraMessageListener,
@@ -54,7 +54,7 @@ export const relay = (
       listener: (message) => {
         const transferables = canTransfer ? getTransferableObjects(message) : []
         sendOsraMessage(to, message, toOrigin, transferables)
-        markPortsShipped(transferables, canTransfer)
+        notePortsMoved(transferables)
       },
     })
   }

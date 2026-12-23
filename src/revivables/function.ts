@@ -2,10 +2,9 @@ import type { Capable } from '../types.js'
 import type { UnderlyingType, RevivableContext, BoxBase as BoxBaseType } from './utils.js'
 
 import { BoxBase } from './utils.js'
-import { boxMessage } from './walk.js'
 import { EventChannel, type EventPort } from '../utils/event-channel.js'
 import { isTornDown, onTeardownWhileOpen } from '../utils/teardown.js'
-import { box as boxMessagePort, postPreBoxed, revive as reviveMessagePort, BoxedMessagePort } from './message-port.js'
+import { box as boxMessagePort, postOwn, revive as reviveMessagePort, BoxedMessagePort } from './message-port.js'
 
 export const type = 'function' as const
 
@@ -69,22 +68,15 @@ export const box = <T extends (...args: any[]) => any, T2 extends RevivableConte
         try { returnPort.close() } catch { /* may already be closed */ }
         return
       }
-      const boxedResult = (() => {
-        try {
-          return boxMessage(message as Capable, context)
-        } catch (error) {
-          return boxMessage({ type: 'throw', error: error as Capable } as Capable, context)
-        }
-      })()
-      // No transfer list: the port on this side is always an EventPort (function boxes its channel with
-      // EventChannel, so the peer revives a synthetic port), which ignores one. The list that matters is
-      // computed on the envelope at the transport boundary, in connections/index.ts.
-      postPreBoxed(returnPort, boxedResult as Capable)
-      // Defer close so the result reaches the peer before tear-down; without the close portHandlers grows one entry per call.
-      queueMicrotask(() => {
-        try { returnPort.close() } catch { /* may already be closed */ }
-      })
-    })()
+      try {
+        postOwn(returnPort, message as Capable, context)
+      } catch (error) {
+        postOwn(returnPort, { type: 'throw', error: error as Capable } as Capable, context)
+      } finally {
+        // without the close portHandlers grows one entry per call
+        returnPort.close()
+      }
+    })().catch(error => globalThis.reportError?.(error))
   })
   localPort.start()
 
@@ -108,12 +100,6 @@ export const revive = <T extends BoxedFunction, T2 extends RevivableContext>(
       // strand these args in routing state no teardown will visit again, locking any stream among them.
       if (isTornDown(context)) return refuse()
 
-      // Before the channel for the answer opens: arguments that cannot cross throw here, and nothing would ever close it
-      const boxedArgs = boxMessage(args, context)
-      // Boxing runs the getters of the app, and one of them can end the connection. `onTeardown` would then run its callback at
-      // once, before `removeTeardown` is assigned.
-      if (isTornDown(context)) return refuse()
-
       const { port1: returnLocal, port2: returnRemote } = new EventChannel<Capable, Capable>()
 
       const settle = () => {
@@ -134,7 +120,12 @@ export const revive = <T extends BoxedFunction, T2 extends RevivableContext>(
       }, { once: true })
       returnLocal.start()
 
-      postPreBoxed(port, [boxMessage(returnRemote as unknown as Capable, context), boxedArgs] as unknown as Capable)
+      try {
+        postOwn(port, [returnRemote, args] as unknown as Capable, context)
+      } catch (error) {
+        reject(error)
+        settle()
+      }
     })) as T[UnderlyingType]
 }
 

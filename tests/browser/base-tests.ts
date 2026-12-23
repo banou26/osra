@@ -1279,6 +1279,106 @@ export const userReadableStreamKeepsTheChunkOfAReleasedRead = async (transport: 
   await expect(reader.read()).to.be.rejectedWith(/source exploded/)
 }
 
+/** A call has read its arguments when it returns, as `postMessage` has. */
+export const userCallsReuseTheirBuffer = async (transport: Transport) => {
+  const value = {
+    first: async (bytes: Uint8Array) => bytes[0],
+    firstOf: async ({ raw }: { raw: ArrayBuffer }) => new Uint8Array(raw)[0],
+  }
+  expose(value, { transport })
+  const remote = await expose<typeof value>({}, { transport })
+
+  const bytes = new Uint8Array(1)
+  const answers = [1, 2, 3].flatMap(n => {
+    bytes[0] = n
+    return [remote.first(bytes), remote.firstOf({ raw: bytes.buffer })]
+  })
+  bytes[0] = 9
+  expect(await Promise.all(answers)).to.deep.equal([1, 1, 2, 2, 3, 3])
+}
+
+/** What a decoder does: one buffer, filled again for each chunk. */
+export const userReadableStreamReusesItsBuffer = async (transport: Transport) => {
+  const numbers = () => {
+    const buffer = new Uint8Array(1)
+    return new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (buffer[0] === 9) { controller.close(); return }
+        buffer[0]!++
+        controller.enqueue(buffer)
+      },
+    }, { highWaterMark: 0 })
+  }
+  const drain = async (stream: ReadableStream<Uint8Array>) => {
+    const reader = stream.getReader()
+    const got: number[] = []
+    for (;;) {
+      const { value, done } = await reader.read()
+      if (done) return got
+      got.push(value[0]!)
+    }
+  }
+  const value = { numbers: async () => numbers(), drain }
+  expose(value, { transport })
+
+  const remote = await expose<typeof value>({}, { transport })
+  expect(await drain(await remote.numbers()), 'as an answer').to.deep.equal([1, 2, 3, 4, 5, 6, 7, 8, 9])
+  expect(await remote.drain(numbers()), 'as an argument').to.deep.equal([1, 2, 3, 4, 5, 6, 7, 8, 9])
+}
+
+/** Whoever sends a value that cannot cross hears it, and nobody waits for it on the other side. */
+export const userValuesThatCannotCross = async (transport: Transport) => {
+  const refused = () => ({ get value(): string { throw new Error('refused') } })
+  const outcome = (promise: Promise<unknown>) => Promise.race([
+    promise.then(() => 'fine', (error: Error) => error?.message),
+    new Promise<string>(resolve => setTimeout(resolve, 1_000, 'waits')),
+  ])
+  const heard: string[] = []
+  let open: Array<() => void> = []
+  const value = {
+    chunks: async () => new ReadableStream({
+      start(controller) {
+        controller.enqueue('first')
+        controller.enqueue(refused())
+        controller.enqueue('last')
+        controller.close()
+      },
+    }),
+    fails: async () => new ReadableStream({ start: controller => { controller.error(refused()) } }),
+    cancelled: async () => new ReadableStream({ cancel: () => { heard.push('cancel') } }),
+    sink: async () => new WritableStream({ abort: () => { heard.push('sink') } }),
+    given: async () => ({ later: new Promise(resolve => { open.push(() => { resolve(refused()) }) }) }),
+    broken: async () => ({ later: new Promise((_, reject) => { open.push(() => { reject(refused()) }) }) }),
+    settle: async () => { for (const settle of open.splice(0)) settle() },
+    wait: (signal: AbortSignal) => new Promise(resolve => { signal.addEventListener('abort', resolve) }),
+  }
+  expose(value, { transport })
+  const remote = await expose<typeof value>({}, { transport })
+
+  const reader = (await remote.chunks()).getReader()
+  expect((await reader.read()).value).to.equal('first')
+  expect(await outcome(reader.read()), 'a chunk').to.equal('refused')
+  expect(await outcome((await remote.fails()).getReader().read()), 'the error of a stream').to.equal('refused')
+  expect(await outcome((await remote.cancelled()).cancel(refused())), 'the reason of a cancel').to.equal('fine')
+
+  const writer = (await remote.sink()).getWriter()
+  writer.closed.catch(() => {})
+  expect(await outcome(writer.write(refused())), 'a write').to.equal('refused')
+  expect(await outcome((await remote.sink()).abort(refused())), 'the reason of an abort').to.equal('fine')
+
+  const [{ later }, { later: broken }] = await Promise.all([remote.given(), remote.broken()])
+  const outcomes = Promise.all([outcome(later), outcome(broken)])
+  await remote.settle()
+  expect(await outcomes, 'what a promise settles with').to.deep.equal(['refused', 'refused'])
+
+  const controller = new AbortController()
+  const aborted = remote.wait(controller.signal)
+  await new Promise(resolve => setTimeout(resolve, 50))
+  controller.abort(refused())
+  expect(await outcome(aborted), 'the reason of a signal').to.equal('fine')
+  expect(heard.sort()).to.deep.equal(['cancel', 'sink', 'sink'])
+}
+
 export const userReadableStreamBackpressure = async (transport: Transport) => {
   let produced = 0
   const stream = new ReadableStream<Uint8Array>({
@@ -1475,6 +1575,9 @@ export const base = {
   userNonFinitePrimitives,
   userReadableStreamSourceErrorPropagates,
   userReadableStreamKeepsTheChunkOfAReleasedRead,
+  userCallsReuseTheirBuffer,
+  userReadableStreamReusesItsBuffer,
+  userValuesThatCannotCross,
   userReadableStreamBackpressure,
   userReadableStreamObjectBackpressure,
   userBlobArg,

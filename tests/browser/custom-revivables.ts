@@ -3,7 +3,7 @@ import type { DefaultRevivableModules, RevivableContext, RevivableModule } from 
 
 import { expect } from 'chai'
 
-import { expose, BoxBase } from '../../src/index'
+import { expose, BoxBase, recursiveBox, recursiveRevive } from '../../src/index'
 
 class Point {
   constructor(public x: number, public y: number) {}
@@ -126,9 +126,78 @@ export const userModuleReplacesMessagePort = async (transport: Transport) => {
   expect(await remote.add(1, 2)).to.equal(3)
 }
 
-/** The function module boxes a call payload eagerly, and the port it posts on must not walk the very
- *  same payload again. A rebuilt copy is indistinguishable from the original once it arrives, so the
- *  only way to see the second walk is from inside the walk itself: a module whose `isType` counts how
+/** Or it may put something of its own around osra's port. */
+export const userModuleWrapsThePort = async (transport: Transport) => {
+  const value = { add: async (a: number, b: number) => ({ sum: a + b, at: new Date(0) }) }
+  const revivableModules = (defaults: DefaultRevivableModules): readonly RevivableModule[] =>
+    defaults.map((module): RevivableModule => module.type !== 'messagePort' ? module : {
+      ...module,
+      revive: (box, context) => {
+        const port = module.revive(box as never, context) as unknown as MessagePort
+        return { postMessage: (message: unknown) => port.postMessage(message), close: () => port.close() }
+      },
+    })
+  expose(value, { transport, revivableModules })
+  const remote = await expose<typeof value, readonly RevivableModule[]>({}, { transport, revivableModules })
+  expect(await remote.add(1, 2)).to.deep.equal({ sum: 3, at: new Date(0) })
+}
+
+/** That module may answer with a port that osra knows nothing of. */
+export const userModuleBringsItsOwnPort = async (transport: Transport) => {
+  const value = { add: async (a: number, b: number) => ({ sum: a + b }) }
+  const answers = new Map<string, { postMessage: (message: unknown) => void }>()
+  const revivableModules = (defaults: DefaultRevivableModules): readonly RevivableModule[] =>
+    defaults.map((module): RevivableModule => module.type !== 'messagePort' ? module : {
+      ...module,
+      box: (port: MessagePort) => {
+        const id = globalThis.crypto.randomUUID()
+        answers.set(id, port)
+        return { ...BoxBase, type: module.type, id }
+      },
+      revive: ({ id }: { id: string }) => ({ postMessage: (message: unknown) => answers.get(id)!.postMessage(message), close: () => {} }),
+    })
+  expose(value, { transport, revivableModules })
+  const remote = await expose<typeof value, readonly RevivableModule[]>({}, { transport, revivableModules })
+  expect(await remote.add(1, 2)).to.deep.equal({ sum: 3 })
+}
+
+class Visit {
+  constructor(public at: Date) {}
+}
+
+/** Its parts one by one, and then all of them together. */
+const visitModule = {
+  type: 'visit' as const,
+  isType: (value: unknown): value is Visit => value instanceof Visit,
+  box: (value: Visit, context: RevivableContext) => ({
+    ...BoxBase,
+    type: 'visit' as const,
+    parts: recursiveBox({ at: recursiveBox(value.at, context) } as never, context) as { at: Date },
+  }),
+  revive: ({ parts }: { parts: { at: Date } }, context: RevivableContext) =>
+    new Visit((recursiveRevive(parts as never, context) as unknown as { at: Date }).at),
+} as const satisfies RevivableModule
+
+const withVisit = <TDefaults extends readonly RevivableModule[]>(defaults: TDefaults) =>
+  [visitModule, ...defaults] as const
+
+export const userModuleBoxesAFieldTwice = async (transport: Transport) => {
+  const value = {
+    at: async (visit: Visit) => visit.at instanceof Date,
+    visit: async () => new Visit(new Date(0)),
+    later: async () => ({ visit: Promise.resolve(new Visit(new Date(0))) }),
+    visits: async () => new ReadableStream<Visit>({ start: controller => { controller.enqueue(new Visit(new Date(0))) } }),
+  }
+  expose(value, { transport, revivableModules: withVisit })
+  const remote = await expose<typeof value, ReturnType<typeof withVisit>>({}, { transport, revivableModules: withVisit })
+  expect(await remote.at(new Visit(new Date(0))), 'an argument').to.equal(true)
+  expect((await remote.visit()).at, 'an answer').to.deep.equal(new Date(0))
+  expect((await (await remote.later()).visit).at, 'a promise').to.deep.equal(new Date(0))
+  expect((await (await remote.visits()).getReader().read()).value?.at, 'a chunk').to.deep.equal(new Date(0))
+}
+
+/** A rebuilt copy of the arguments is indistinguishable from the original once it arrives, so the
+ *  only way to see a second walk is from inside the walk itself: a module whose `isType` counts how
  *  many times it is offered a value carrying the probe marker. */
 let probeVisits = 0
 /** Claims nothing, ever: it is here to be OFFERED values, not to box them. */

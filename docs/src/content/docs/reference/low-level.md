@@ -197,7 +197,7 @@ Three small helpers let a [live value](/guides/custom-revivables/#live-values) c
 
 - `onTeardown(context, fn)` runs `fn` when the connection is torn down, and returns a function that unregisters it. Registering against a context that is already torn down runs `fn` immediately.
 - `isTornDown(context)` tells you whether that already happened, so a module can refuse new work instead of starting something no teardown will ever visit.
-- `onBoxWalkSettled(commit, rollback)` defers a side effect until the box walk it belongs to has finished, and runs `rollback` instead if that walk throws. A module that records "the peer knows this now" wants this, since a later sibling failing to box means nothing shipped.
+- `onBoxWalkSettled(commit, rollback)` defers a side effect until the message it belongs to has left, and runs `rollback` instead if boxing that message throws or the transport refuses it. A module that records "the peer knows this now" wants this, since a later sibling failing to box means nothing shipped. In a message that a module sends itself, with `context.sendMessage`, `commit` runs as soon as `recursiveBox` returns.
 
 ## Constants
 

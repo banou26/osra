@@ -50,10 +50,12 @@ export class EventPort<T> {
   }
 
   _peer: EventPort<any> | undefined
-  _queue: MessageEvent<T>[] = []
+  _queue: T[] = []
   _started = false
   _closed = false
   _onClose: (() => void) | undefined
+  /** One for each connection this end was sent over: osra sends on there what is posted to it. */
+  _senders: Array<(message: T) => void> = []
 
   private _onmessage: ((this: MessagePort, ev: MessageEvent<T>) => unknown) | null = null
 
@@ -87,23 +89,34 @@ export class EventPort<T> {
   postMessage(message: T, _options?: Transferable[] | StructuredSerializeOptions): void {
     const peer = this._peer
     if (!peer || peer._closed) return
-    queueMicrotask(() => {
-      if (peer._closed) return
-      const event = new MessageEvent('message', { data: message })
-      if (peer._started) {
-        peer.dispatchEvent(event)
-      } else {
-        peer._queue.push(event)
-      }
-    })
+    for (const send of peer._senders) send(message)
+    if (peer._senders.length) return
+    peer._queue.push(message)
+    peer._deliver(1)
+  }
+
+  /** Has osra send on what is posted to this end: what waits here now, and the rest as it is posted. As with a MessagePort, a
+   *  message has then been read when `postMessage` returns, and one that cannot cross throws there. */
+  _forward(send: (message: T) => void): void {
+    for (const message of this._queue) send(message)
+    this._queue.length = 0
+    // Not into the list that `postMessage` may be going through: a port can be sent through its own channel
+    this._senders = [...this._senders, send]
+  }
+
+  /** A microtask for each message, so that a listener that throws stops no other. */
+  _deliver(count: number): void {
+    for (let i = 0; i < count; i++) {
+      queueMicrotask(() => {
+        if (this._started && this._queue.length) this.dispatchEvent(new MessageEvent('message', { data: this._queue.shift()! }))
+      })
+    }
   }
 
   start(): void {
     if (this._started) return
     this._started = true
-    for (const event of this._queue.splice(0)) {
-      this.dispatchEvent(event)
-    }
+    this._deliver(this._queue.length)
   }
 
   close(): void {

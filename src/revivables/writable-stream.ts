@@ -7,6 +7,7 @@ import { isInTransfer, forceTransfer } from './transfer.js'
 import {
   createRevivableChannel,
   holdPort,
+  postLast,
   revive as reviveMessagePort,
   BoxedMessagePort,
 } from './message-port.js'
@@ -50,10 +51,12 @@ export const box = <T extends WritableStream, T2 extends RevivableContext>(
     op
       .then(() => localPort.postMessage({ type: 'ack' }))
       .catch((err) => localPort.postMessage({ type: 'err', error: (err as Error)?.message ?? String(err) }))
+      // The transport is gone, and nobody waits for the answer
+      .catch(() => {})
       .then(() => {
         if (!terminal) return
         terminated = true
-        queueMicrotask(() => localPort.close())
+        localPort.close()
       })
 
   localPort.addEventListener('message', ({ data }) => {
@@ -116,7 +119,13 @@ export const revive = <T extends BoxedWritableStream, T2 extends RevivableContex
         if ((data as { type: string }).type === 'ack') settle(resolve)
         else if ((data as { type: string }).type === 'err') settle(() => reject(new Error((data as { error: string }).error)))
       }, { once: true })
-      port.postMessage(msg as Msg)
+      try {
+        port.postMessage(msg as Msg)
+      } catch (error) {
+        // A chunk that cannot cross ends the stream here, and the sink over there would never hear of it
+        postLast(port, { type: 'abort', reason: error as Capable })
+        settle(() => msg.type === 'abort' ? resolve() : reject(error))
+      }
     }).finally(holdPort(port, context)))
     chain = next.catch(() => {})
     return next

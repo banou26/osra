@@ -10,6 +10,7 @@ import { BoxBase } from './utils.js'
 import { isTornDown, onTeardownWhileOpen } from '../utils/teardown.js'
 import {
   createRevivableChannel,
+  postLast,
   revive as reviveMessagePort,
   BoxedMessagePort,
 } from './message-port.js'
@@ -62,14 +63,13 @@ export const box = <T, T2 extends RevivableContext>(
   if (!isCapablePromise(value)) throw new TypeError('Expected Promise')
   const { localPort, boxedRemote } = createRevivableChannel<Context>(context)
 
-  const sendResult = (result: Context) => {
-    localPort.postMessage(result)
+  const reject = (error: unknown): Context => ({ type: 'reject', error: error as Capable })
+  const settle = (result: Context) => {
+    postLast(localPort, result, reject)
     localPort.close()
   }
 
-  value
-    .then((data: ExtractCapable<T>) => sendResult({ type: 'resolve', data }))
-    .catch((error: unknown) => sendResult({ type: 'reject', error: error as Capable }))
+  value.then((data: ExtractCapable<T>) => settle({ type: 'resolve', data }), (error: unknown) => settle(reject(error)))
 
   return { ...BoxBase, type, port: boxedRemote } as BoxedPromise<ExtractCapable<T>>
 }

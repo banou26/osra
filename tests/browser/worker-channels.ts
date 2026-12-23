@@ -2,14 +2,12 @@ import { expect } from 'chai'
 
 import { expose } from '../../src/index'
 
-/** Channels that settle before their box has shipped, across a real worker boundary.
+/** Channels that settle as soon as they have been sent, across a real worker boundary: a signal aborted right after the call, a
+ *  promise that is resolved already.
  *
- *  Gecko discards the messages queued on a MessagePort whose sender closed before the port was
- *  transferred to a worker; Chromium and WebKit deliver them, as the spec says. Osra produces that
- *  shape whenever a channel settles in the same tick as the call that carries it, because the
- *  envelope leaves in a microtask: a signal aborted right after the call, or a promise that is
- *  already resolved when it crosses (its `.then` reaction runs before that microtask). Measured
- *  2026-09-03; every test here hung on Firefox before message-port.ts deferred the local close. */
+ *  Firefox loses what was posted on a MessagePort before its other end went to a worker when the sender closes soon after (measured
+ *  2026-09-03, Playwright's Firefox 1532; Chromium and WebKit deliver it). So a port has to leave before anything is posted on it: when a
+ *  message leaves only a step after it was posted, every test here hangs in Firefox. */
 
 const osraUrl = () => new URL('/build/index.js', location.href).href
 
@@ -70,32 +68,4 @@ export const resolvedPromiseInAReturnValueSettles = () =>
     const { returnResolved } = await expose<WorkerApi>({}, { transport: worker })
     const { p } = await returnResolved()
     expect(await settled(p)).to.equal('resolved:42')
-  })
-
-/** The platform measurement the workaround rests on, asserted per engine so a Gecko fix shows up as
- *  a failure here and tells us the deferred close can go. No osra involved. */
-export const platformKeepsQueuedMessagesWhenTheSenderClosesBeforeTransfer = () =>
-  withWorker(`
-    addEventListener('message', event => {
-      const port = event.data.port
-      port.addEventListener('message', e => { postMessage('got:' + e.data) })
-      port.start()
-    })
-    postMessage('ready')
-  `, async worker => {
-    const { port1, port2 } = new MessageChannel()
-    const { promise: ready, resolve: onReady } = Promise.withResolvers<void>()
-    const { promise, resolve } = Promise.withResolvers<string>()
-    worker.addEventListener('message', event => {
-      if (event.data === 'ready') onReady()
-      else resolve(String(event.data))
-    })
-    await ready
-    port1.postMessage('hello')
-    port1.close()
-    worker.postMessage({ port: port2 }, [port2])
-    const result = await Promise.race([promise, new Promise<string>(r => setTimeout(() => r('timeout'), DEADLINE_MS))])
-    const gecko = /\bGecko\/\d/.test(navigator.userAgent) && !/like Gecko/.test(navigator.userAgent)
-    expect(result, gecko ? 'Gecko now keeps the queue: retire the deferred close in message-port.ts' : 'the spec behaviour')
-      .to.equal(gecko ? 'timeout' : 'got:hello')
   })

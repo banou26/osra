@@ -33,6 +33,20 @@ export const eventPortQueuesUntilStarted = async () => {
   expect(received).to.deep.equal(['queued'])
 }
 
+/** As with a MessagePort, `start()` lets the messages come, it does not hand them out on the spot. */
+export const eventPortStartedBeforeItsListener = async () => {
+  const { port1, port2 } = new EventChannel<string, string>()
+  const received: string[] = []
+  port1.postMessage('early')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  port1.postMessage('just before')
+  port2.start()
+  port2.addEventListener('message', (event) => { received.push((event as MessageEvent<string>).data) })
+  port1.postMessage('after')
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  expect(received).to.deep.equal(['early', 'just before', 'after'])
+}
+
 export const eventPortRemoveListenerStops = async () => {
   const { port1, port2 } = new EventChannel<string, string>()
   const received: string[] = []

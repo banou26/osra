@@ -7,7 +7,7 @@ import { expect } from 'chai'
 import { expose, identity, relay } from '../../src/index'
 import { EventChannel } from '../../src/utils/event-channel'
 import { OSRA_BOX, OSRA_KEY, OSRA_DEFAULT_KEY } from '../../src/types'
-import { makeJsonTransport } from './utils'
+import { makeJsonTransport, outcome } from './utils'
 
 // regression coverage for the per-port sequence + reorder-buffer fix (0.5.7): on a connectionless
 // transport a reordered chunk storm corrupted a stream's content or wedged the consumer forever
@@ -273,11 +273,6 @@ export const refusedPortsLeaveNothingPending = async () => {
   const { later } = await remote.early()
   expect(await Promise.race([later, new Promise(resolve => setTimeout(resolve, 500, 'dropped'))])).to.equal('arrived')
 }
-
-const outcome = (promise: Promise<unknown>) => Promise.race([
-  promise.catch((error: Error) => error.message),
-  new Promise(resolve => setTimeout(resolve, 500, 'waits')),
-])
 
 /** The peer delivers in order and takes our word for what it knows, so a message that never left must not count. */
 export const aRefusedMessageFailsItsCallAlone = async () => {

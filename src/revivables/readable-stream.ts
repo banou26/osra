@@ -8,6 +8,7 @@ import {
   createRevivableChannel,
   holdPort,
   postLast,
+  unreadError,
   revive as reviveMessagePort,
   BoxedMessagePort,
   AnyPort
@@ -66,6 +67,10 @@ export const box = <T extends ReadableStream, T2 extends RevivableContext>(
     postLast(localPort, message, failure)
     localPort.close()
   }
+  const fail = (error: unknown) => {
+    finish(failure(error))
+    reader.cancel(error).catch(() => {})
+  }
 
   const pump = async () => {
     if (pumping || finished) return
@@ -86,8 +91,7 @@ export const box = <T extends ReadableStream, T2 extends RevivableContext>(
       const chunk = transferChunks ? forceTransfer(result.value as Capable) : result.value as Capable
       try { localPort.postMessage({ type: 'chunk', value: chunk }) }
       catch (error) {
-        finish(failure(error))
-        reader.cancel(error).catch(() => {})
+        fail(error)
         return
       }
     }
@@ -108,6 +112,8 @@ export const box = <T extends ReadableStream, T2 extends RevivableContext>(
       localPort.close()
     }
   })
+  // A cancel whose reason could not be read
+  localPort.addEventListener('messageerror', event => { if (!finished) fail(unreadError(event)) })
   localPort.addEventListener('close', () => {
     if (finished) return
     finished = true
@@ -178,7 +184,7 @@ const reviveCredit = (port: AnyPort<Msg>, context: RevivableContext): ReadableSt
     start: (own) => {
       controller = own
       port.addEventListener('message', ({ data }) => {
-        if (done || data instanceof Promise || !('type' in data)) return
+        if (done || end || data instanceof Promise || !('type' in data)) return
         if (data.type === 'chunk') {
           if (outstanding <= 0) {
             buffered.length = 0
@@ -197,7 +203,11 @@ const reviveCredit = (port: AnyPort<Msg>, context: RevivableContext): ReadableSt
         } else if (data.type === 'end') endWith(() => controller.close())
         else if (data.type === 'error') fail(data.error)
       })
-      port.addEventListener('messageerror', () => fail(new Error('osra: a chunk failed to deserialize on this platform')))
+      port.addEventListener('messageerror', event => {
+        // The source knows nothing of it, and a MessagePort does not tell it that this end has closed
+        if (!done && !end) postLast(port, { type: 'cancel' })
+        fail(unreadError(event))
+      })
       port.addEventListener('close', () => fail(new Error('osra: connection closed')), { once: true })
       topUp()
     },
@@ -230,10 +240,10 @@ const revivePull = (port: AnyPort<Msg>): ReadableStream => {
   let done = false
   return new ReadableStream({
     start: (controller) => {
-      port.addEventListener('messageerror', () => {
+      port.addEventListener('messageerror', event => {
         if (done) return
         done = true
-        try { controller.error(new Error('osra: a chunk failed to deserialize on this platform')) } catch {}
+        try { controller.error(unreadError(event)) } catch {}
         port.close()
       })
       port.addEventListener('close', () => {

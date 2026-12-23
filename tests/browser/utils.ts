@@ -22,6 +22,12 @@ export const makeJsonTransport = (port: MessagePort) => ({
   receive: makeJsonReceiver(port),
 })
 
+/** What a promise came to: its value, the message of its error, or `waits`. */
+export const outcome = (promise: Promise<unknown>): Promise<unknown> => Promise.race([
+  promise.catch((error: Error) => error.message),
+  new Promise(resolve => setTimeout(resolve, 1_000, 'waits')),
+])
+
 /** Hex of a byte view. `Uint8Array.prototype.toHex` is not in node 22 or 24, which the node runner
  *  also targets, so the tests spell it out. */
 export const toHex = (bytes: Uint8Array): string =>

@@ -4,6 +4,7 @@ import type { DefaultRevivableModules, RevivableContext, RevivableModule } from 
 import { expect } from 'chai'
 
 import { expose, BoxBase, recursiveBox, recursiveRevive } from '../../src/index'
+import { outcome } from './utils'
 
 class Point {
   constructor(public x: number, public y: number) {}
@@ -277,6 +278,51 @@ export const aLostChunkBeforeTheEndErrorsTheStream = async (transport: Transport
   await new Promise(resolve => setTimeout(resolve, 50))
   expect((await reader.read()).value).to.equal('first')
   await expect(reader.read()).to.be.rejectedWith(/failed to deserialize/)
+}
+
+/** Whoever waits for a message hears that it could not be read, and what feeds or takes a stream hears that it is over. */
+export const whatCannotBeReadFailsForWhoeverWaits = async (transport: Transport) => {
+  const unread = 'osra: a message was lost or failed to deserialize'
+  const refused = 'boom: revive refused this value'
+  const heard: string[] = []
+  const value = {
+    answer: async () => new Boom(),
+    promise: async () => ({ later: new Promise<Boom>(resolve => setTimeout(resolve, 10, new Boom())) }),
+    take: async (_first: Boom | string, _second?: string) => 'taken',
+    source: async () => new ReadableStream<Boom>({
+      start: controller => { controller.enqueue(new Boom()) },
+      cancel: () => { heard.push('source') },
+    }),
+    sink: async () => new WritableStream<Boom>({ abort: () => { heard.push('sink') } }),
+    cancelled: async () => new ReadableStream<string>({ cancel: () => { heard.push('cancel') } }),
+    wait: (signal: AbortSignal) => new Promise<string>(resolve => { signal.addEventListener('abort', () => resolve('aborted')) }),
+  }
+  expose(value, { transport, revivableModules: withBoom })
+  const remote = await expose<typeof value, ReturnType<typeof withBoom>>({}, { transport, revivableModules: withBoom })
+
+  const answer = remote.answer()
+  expect(await outcome(answer), 'an answer').to.equal(unread)
+  expect((await answer.catch(error => error.cause)).message, 'with the reason').to.equal(refused)
+  expect(await outcome((await remote.promise()).later), 'a promise').to.equal(unread)
+
+  const [first, second] = [remote.take('one', 'two'), remote.take(new Boom(), 'two')]
+  expect(await outcome(second), 'an argument').to.equal(refused)
+  expect(await outcome(first), 'the call before it').to.equal('taken')
+  expect(await outcome(remote.take('three')), 'the call after it').to.equal('taken')
+
+  expect(await outcome((await remote.source()).getReader().read()), 'a chunk that is read').to.equal(unread)
+  const writer = (await remote.sink()).getWriter()
+  writer.closed.catch(() => {})
+  expect(await outcome(writer.write(new Boom())), 'a chunk that is written').to.equal(unread)
+  expect(await outcome((await remote.cancelled()).cancel(new Boom())), 'the reason of a cancel').to.equal(undefined)
+
+  const controller = new AbortController()
+  const aborted = remote.wait(controller.signal)
+  await remote.take('the signal is there')
+  controller.abort(new Boom())
+  expect(await outcome(aborted), 'the reason of a signal').to.equal('aborted')
+  await remote.take('the cancels are there')
+  expect(heard.sort()).to.deep.equal(['cancel', 'sink', 'source'])
 }
 
 export const aRevivingChunkThatThrowsErrorsTheStream = async (transport: Transport) => {

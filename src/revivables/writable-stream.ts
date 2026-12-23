@@ -8,6 +8,7 @@ import {
   createRevivableChannel,
   holdPort,
   postLast,
+  unreadError,
   revive as reviveMessagePort,
   BoxedMessagePort,
 } from './message-port.js'
@@ -65,9 +66,10 @@ export const box = <T extends WritableStream, T2 extends RevivableContext>(
     else if (data.type === 'close') settle(writer.close(), true)
     else if (data.type === 'abort') settle(writer.abort((data as { reason: Capable }).reason as any), true)
   })
-  // A write the platform failed to deserialize would otherwise never be acked, hanging the writer.
-  localPort.addEventListener('messageerror', () => {
-    localPort.postMessage({ type: 'err', error: 'osra: a chunk failed to deserialize on this platform' })
+  // A chunk that could not be read ends the stream for its writer, so the sink has to end as well
+  localPort.addEventListener('messageerror', event => {
+    const error = unreadError(event)
+    settle(writer.abort(error).then(() => { throw error }), true)
   })
   // Abnormal channel death: abort the sink and release the writer lock instead of holding both forever.
   localPort.addEventListener('close', () => {

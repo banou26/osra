@@ -2,7 +2,7 @@ import type { Transport } from '../../src'
 
 import { expect } from 'chai'
 
-import { toHex } from './utils'
+import { outcome, toHex } from './utils'
 
 import { expose } from '../../src/index'
 
@@ -1355,10 +1355,6 @@ export const userReadableStreamReusesItsBuffer = async (transport: Transport) =>
 /** Whoever sends a value that cannot cross hears it, and nobody waits for it on the other side. */
 export const userValuesThatCannotCross = async (transport: Transport) => {
   const refused = () => ({ get value(): string { throw new Error('refused') } })
-  const outcome = (promise: Promise<unknown>) => Promise.race([
-    promise.then(() => 'fine', (error: Error) => error?.message),
-    new Promise<string>(resolve => setTimeout(resolve, 1_000, 'waits')),
-  ])
   const heard: string[] = []
   let open: Array<() => void> = []
   const value = {
@@ -1376,7 +1372,7 @@ export const userValuesThatCannotCross = async (transport: Transport) => {
     given: async () => ({ later: new Promise(resolve => { open.push(() => { resolve(refused()) }) }) }),
     broken: async () => ({ later: new Promise((_, reject) => { open.push(() => { reject(refused()) }) }) }),
     settle: async () => { for (const settle of open.splice(0)) settle() },
-    wait: (signal: AbortSignal) => new Promise(resolve => { signal.addEventListener('abort', resolve) }),
+    wait: (signal: AbortSignal) => new Promise<void>(resolve => { signal.addEventListener('abort', () => resolve()) }),
   }
   expose(value, { transport })
   const remote = await expose<typeof value>({}, { transport })
@@ -1385,12 +1381,12 @@ export const userValuesThatCannotCross = async (transport: Transport) => {
   expect((await reader.read()).value).to.equal('first')
   expect(await outcome(reader.read()), 'a chunk').to.equal('refused')
   expect(await outcome((await remote.fails()).getReader().read()), 'the error of a stream').to.equal('refused')
-  expect(await outcome((await remote.cancelled()).cancel(refused())), 'the reason of a cancel').to.equal('fine')
+  expect(await outcome((await remote.cancelled()).cancel(refused())), 'the reason of a cancel').to.equal(undefined)
 
   const writer = (await remote.sink()).getWriter()
   writer.closed.catch(() => {})
   expect(await outcome(writer.write(refused())), 'a write').to.equal('refused')
-  expect(await outcome((await remote.sink()).abort(refused())), 'the reason of an abort').to.equal('fine')
+  expect(await outcome((await remote.sink()).abort(refused())), 'the reason of an abort').to.equal(undefined)
 
   const [{ later }, { later: broken }] = await Promise.all([remote.given(), remote.broken()])
   const outcomes = Promise.all([outcome(later), outcome(broken)])
@@ -1401,7 +1397,7 @@ export const userValuesThatCannotCross = async (transport: Transport) => {
   const aborted = remote.wait(controller.signal)
   await new Promise(resolve => setTimeout(resolve, 50))
   controller.abort(refused())
-  expect(await outcome(aborted), 'the reason of a signal').to.equal('fine')
+  expect(await outcome(aborted), 'the reason of a signal').to.equal(undefined)
   expect(heard.sort()).to.deep.equal(['cancel', 'sink', 'sink'])
 }
 

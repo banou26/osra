@@ -11,6 +11,7 @@ import { isTornDown, onTeardownWhileOpen } from '../utils/teardown.js'
 import {
   createRevivableChannel,
   postLast,
+  unreadError,
   revive as reviveMessagePort,
   BoxedMessagePort,
 } from './message-port.js'
@@ -102,6 +103,10 @@ export const revive = <T extends BoxedPromise, T2 extends RevivableContext>(
       else reject(result.error)
       settle()
     }, { once: true })
+    port.addEventListener('messageerror', event => {
+      reject(unreadError(event))
+      settle()
+    })
     port.start()
   })
 }

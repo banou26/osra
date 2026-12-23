@@ -96,10 +96,18 @@ export const revive = <T extends BoxedAbortSignal, T2 extends RevivableContext>(
   const port = reviveMessagePort(value.port, context)
   // A listener hangs on the signal alone, so it is kept for as long as it can abort. A peer up to 0.6.18 never says when that is over
   const release = value.ends ? holdPort(port, context) : () => {}
-  port.addEventListener('message', ({ data: message }) => {
-    if (message.type === 'abort') controller.abort(message.reason)
+  const finish = () => {
     release()
     port.close()
+  }
+  port.addEventListener('message', ({ data: message }) => {
+    if (message.type === 'abort') controller.abort(message.reason)
+    finish()
+  })
+  // The reason could not be read, the abort counts all the same
+  port.addEventListener('messageerror', () => {
+    controller.abort()
+    finish()
   })
   port.start()
 

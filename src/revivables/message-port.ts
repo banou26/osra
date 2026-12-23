@@ -194,7 +194,19 @@ const postRevived = <T>(port: AnyPort<T>, data: T) => {
   notePortsMoved(transferables)
 }
 
-/** Revives an inbound port message and hands it to `deliver`, or drops it and calls `onError`.
+/** What a port hears in place of a message that came and could not be read. */
+const unread = (message: unknown, error: unknown): Event =>
+  new MessageEvent('messageerror', { data: { message, error } })
+
+/** For whoever waits for the message that this `messageerror` stands for. */
+export const unreadError = ({ data }: MessageEvent): Error =>
+  new Error('osra: a message was lost or failed to deserialize', { cause: data?.error })
+
+/** Tells the end that is in use, after the messages before it. */
+const tellUnread = (port: AnyPort<any> | undefined, event: Event): void =>
+  queueMicrotask(() => { port?.dispatchEvent(event) })
+
+/** Revives an inbound port message and hands it to `deliver`, or drops it and calls `onUnread`.
  *  A revive failure used to leave the port listener as a throw. A browser reports a throw from a
  *  listener to the page and moves on, where node re-raises it as an uncaughtException that ends the
  *  process, so the same protocol event was a console line on one host and fatal on the other.
@@ -206,13 +218,13 @@ const reviveInbound = <T>(
   data: Capable,
   context: RevivableContext,
   deliver: (revived: T) => void,
-  onError: () => void,
+  onUnread: (event: Event) => void,
 ): void => {
   try {
     // a port that leads on over another connection sends in here, which can fail as well
     deliver(recursiveRevive(data, context) as T)
   } catch (error) {
-    onError()
+    onUnread(unread(data, error))
     globalThis.reportError?.(error)
   }
 }
@@ -296,8 +308,10 @@ export const box = <T, T2 extends RevivableContext = RevivableContext>(
       liveRef.close()
       return
     }
-    // the message would have landed on the end the user holds, which a real MessagePort cannot reach from here
-    reviveInbound<T>(message.data, context, revived => postRevived(liveRef, revived), () => {})
+    reviveInbound<T>(message.data, context, revived => postRevived(liveRef, revived), event => {
+      // the other end of a real MessagePort, which the app holds, is out of reach
+      if (liveRef instanceof EventPort) tellUnread(liveRef._peer, event)
+    })
   }
 
   function outgoingListener({ data }: MessageEvent<Capable>) {
@@ -362,7 +376,7 @@ const createProtocolPort = <T>(
       data,
       ctx,
       revived => target.dispatchEvent(new MessageEvent('message', { data: revived })),
-      () => target.dispatchEvent(new Event('messageerror')),
+      event => target.dispatchEvent(event),
     )
   }
   // A message the platform cannot deserialize (e.g. Gecko dropping a transferred VideoFrame)
@@ -475,7 +489,7 @@ const reviveViaPortId = <T extends Capable>(
       message.data,
       context,
       revived => postRevived(internal, revived),
-      () => userPortRef.deref()?.dispatchEvent(new Event('messageerror')),
+      event => tellUnread(userPortRef.deref(), event),
     )
   }
 
@@ -484,7 +498,7 @@ const reviveViaPortId = <T extends Capable>(
     try {
       send(data)
     } catch (error) {
-      userPortRef.deref()?.dispatchEvent(new Event('messageerror'))
+      tellUnread(userPortRef.deref(), unread(data, error))
       globalThis.reportError?.(error)
     }
   }

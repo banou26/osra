@@ -52,9 +52,6 @@
     "test-require": "npm run build && node --test tests/node/require.ts",
     "test-watch": "set PWTEST_WATCH=1 & npx playwright test",
     "test-watch-headful": "nodemon --watch build-test --exec \"npx playwright test --headed\"",
-    "test-with-coverage": "VITE_COVERAGE=true npm run build-test && VITE_COVERAGE=true npx playwright test && npm run print-coverage && npm run clean-coverage",
-    "print-coverage": "npx nyc report",
-    "clean-coverage": "node -e \"for (const dir of ['.nyc_output', 'coverage']) require('node:fs').rmSync(dir, { recursive: true, force: true })\"",
     "type-check": "node ./node_modules/typescript7/bin/tsc --noEmit && node ./node_modules/typescript7/bin/tsc --noEmit -p tsconfig.tests.json",
     "lint": "vp lint",
     "format": "vp fmt",
@@ -74,7 +71,6 @@
     "docs-check-html": "npm run check-html -w docs"
   },
   "devDependencies": {
-    "@istanbuljs/nyc-config-typescript": "^1.0.2",
     "@playwright/test": "1.58.2",
     "@types/chai": "^5.2.3",
     "@types/chai-as-promised": "^8.0.2",
@@ -87,11 +83,9 @@
     "concurrently": "^9.1.0",
     "http-server": "^14.1.1",
     "nodemon": "^3.1.10",
-    "nyc": "^17.1.0",
     "playwright": "1.58.2",
     "typescript7": "npm:typescript@^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.4001",
-    "vite-plugin-istanbul": "^8.0.0",
     "vite-plus": "1.11.1",
     "ws": "^8.21.0"
   },

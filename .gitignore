@@ -4,5 +4,3 @@ build-test/
 build-test-node/
 tmp/
 test-results
-.nyc_output/
-coverage/

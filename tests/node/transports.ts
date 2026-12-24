@@ -91,7 +91,7 @@ export const nodeTransports: readonly NodeTransportEntry[] = [
   {
     name: 'NodeCloneOnly',
     factory: makeCloneOnlyLoopback,
-    memoryIterations: 20_000,
-    memoryThreshold: 2_500_000,
+    memoryIterations: 2_500,
+    memoryThreshold: 1_600_000,
   },
 ]

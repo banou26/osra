@@ -3,7 +3,7 @@ import type { OsraRunner } from './transports'
 
 import { test as base } from '@playwright/test'
 
-import { transportTests, memoryTests, standaloneTests, gcTests } from './registry'
+import { transportTests, memoryTests, standaloneTests, gcTests, testsFor } from './registry'
 import { transports } from './transports'
 
 const MEMORY_TEST_TIMEOUT_MS = 120_000
@@ -64,7 +64,7 @@ for (const t of transports) {
   test.describe(t.name, () => {
     for (const [group, suite] of Object.entries(transportTests)) {
       test.describe(group, () => {
-        for (const name of Object.keys(suite)) {
+        for (const [name] of testsFor(suite, t === transports[0])) {
           test(name, ({ shared }) => runInFrame(shared, 'transport', group, name, t.name))
         }
       })
@@ -87,7 +87,7 @@ for (const t of transports) {
     })
 
     test.describe('GcTests', () => {
-      for (const name of Object.keys(gcTests)) {
+      for (const [name] of testsFor(gcTests, t === transports[0])) {
         test(name, ({ shared }) => {
           test.setTimeout(GC_TEST_TIMEOUT_MS)
           return runInFrame(shared, 'gc', name, t.name)

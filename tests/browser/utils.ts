@@ -35,7 +35,7 @@ declare const __osraCollect: () => Promise<void>
 export const collect = async (done?: () => boolean) => {
   for (let i = 0; i < (done ? 100 : 10) && !done?.(); i++) {
     // a WeakRef that was looked at holds its object until the task ends, and a FinalizationRegistry calls back in one of its own
-    await new Promise(resolve => setTimeout(resolve, 50))
+    await new Promise(resolve => setTimeout(resolve, 20))
     await __osraCollect()
   }
 }

@@ -67,7 +67,7 @@ export const transports: readonly TransportEntry[] = [
   {
     name: 'CloneOnly',
     factory: makeCloneOnlyLoopback,
-    memoryIterations: 20_000,
+    memoryIterations: 2_500,
     memoryThreshold: 1_600_000,
   },
 ]

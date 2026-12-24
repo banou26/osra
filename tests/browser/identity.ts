@@ -74,7 +74,7 @@ export const unwrappedValuesClone = async (transport: Transport) => {
   expect(result).to.equal(false)
 }
 
-export const identityIdempotentMemoized = async (_transport: Transport) => {
+export const identityIdempotentMemoized = async () => {
   const fn = () => 42
   expect(identity(fn)).to.equal(identity(fn))
   expect(identity(identity(fn))).to.equal(identity(fn))
@@ -84,7 +84,7 @@ export const identityIdempotentMemoized = async (_transport: Transport) => {
   expect(identity(identity(obj))).to.equal(identity(obj))
 }
 
-export const primitivesPassThrough = async (_transport: Transport) => {
+export const primitivesPassThrough = async () => {
   expect(identity(42)).to.equal(42)
   expect(identity('hi')).to.equal('hi')
   expect(identity(null)).to.equal(null)

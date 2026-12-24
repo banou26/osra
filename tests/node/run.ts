@@ -5,7 +5,7 @@ import { describe, test } from 'node:test'
 import { use } from 'chai'
 import chaiAsPromised from 'chai-as-promised'
 
-import { transportTests, memoryTests, standaloneTests, gcTests } from '../browser/registry'
+import { transportTests, memoryTests, standaloneTests, gcTests, testsFor } from '../browser/registry'
 import { nodeTransports } from './transports'
 import { browserOnly } from './browser-only'
 import * as workerThreads from './worker-threads'
@@ -46,7 +46,7 @@ for (const t of nodeTransports) {
   describe(t.name, () => {
     for (const [group, suite] of Object.entries(transportTests)) {
       describe(group, () => {
-        for (const [name, fn] of Object.entries(suite)) {
+        for (const [name, fn] of testsFor(suite, t === nodeTransports[0])) {
           test(name, { skip: skip(group, name), timeout: TEST_TIMEOUT_MS }, async () => {
             await fn(t.factory())
           })
@@ -66,7 +66,7 @@ for (const t of nodeTransports) {
     })
 
     describe('GcTests', () => {
-      for (const [name, fn] of Object.entries(gcTests)) {
+      for (const [name, fn] of testsFor(gcTests, t === nodeTransports[0])) {
         test(name, { skip: skip('GcTests', name), timeout: GC_TEST_TIMEOUT_MS }, async () => {
           await fn(t.factory())
         })
@@ -77,7 +77,7 @@ for (const t of nodeTransports) {
 
 for (const [group, suite] of Object.entries(standaloneTests)) {
   describe(group, () => {
-    // webSocketRpc and webSocketCallback dial ws://localhost:3001, the relay playwright runs as a webServer
+    // its sockets dial ws://localhost:3001, the relay playwright runs as a webServer
     if (group === 'PlatformTransports') useWebSocketRelay()
     for (const [name, fn] of Object.entries(suite)) {
       test(name, { skip: skip(group, name), timeout: TEST_TIMEOUT_MS }, async () => {

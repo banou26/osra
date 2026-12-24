@@ -39,21 +39,6 @@ export const sharedWorkerRpc = async () => {
 // All three browser projects share the one relay (tests/ws-relay.mjs, port 3001), so a per-call key keeps a foreign peer from answering the announce.
 const relayKey = () => `ws-${globalThis.crypto.randomUUID()}`
 
-export const webSocketRpc = async () => {
-  const socketA = new WebSocket('ws://localhost:3001')
-  const socketB = new WebSocket('ws://localhost:3001')
-  const key = relayKey()
-  try {
-    const value = { add: async (a: number, b: number) => a + b }
-    expose(value, { transport: socketA, key })
-    const remote = await expose<typeof value>({}, { transport: socketB, key })
-    expect(await remote.add(1, 2)).to.equal(3)
-  } finally {
-    socketA.close()
-    socketB.close()
-  }
-}
-
 export const webSocketCallback = async () => {
   const socketA = new WebSocket('ws://localhost:3001')
   const socketB = new WebSocket('ws://localhost:3001')

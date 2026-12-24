@@ -8,7 +8,7 @@ import { EventChannel, EventPort } from '../../src/utils/event-channel'
 import { Boom, withBoom } from './custom-revivables'
 import { collect, makeJsonTransport, outcome } from './utils'
 
-export const gcBracketCollectsUnreferencedObject = async (_transport: Transport) => {
+export const gcBracketCollectsUnreferencedObject = async () => {
   const probe = new WeakRef({ marker: 'unreferenced' })
   await collect(() => probe.deref() === undefined)
   expect(probe.deref(), 'plain object with no retaining refs should be collected').to.equal(undefined)
@@ -165,7 +165,7 @@ export const identityDropReleasesThePeersPin = async (transport: Transport) => {
 /** The chain unwinds from the origin outward: the middle context holds its value only while the
  *  origin holds its own, and the far end holds its own only while the middle does. Each assertion is
  *  paired with the control that the value is still there before the drop it is waiting on. */
-const identityChainUnwindsFromTheOrigin = async (_transport: Transport) => {
+export const identityChainUnwindsFromTheOrigin = async () => {
   const a = new MessageChannel()
   const b = new MessageChannel()
 
@@ -210,7 +210,7 @@ const identityChainUnwindsFromTheOrigin = async (_transport: Transport) => {
  *
  *  The dispose arriving at context 3 is asserted BEFORE the round trip, because without it the round
  *  trip would pass on any build and prove nothing. */
-export const identityOutlivesTheContextThatMintedIt = async (_transport: Transport) => {
+export const identityOutlivesTheContextThatMintedIt = async () => {
   const seen = { disposesAtC3: 0 }
   const countingPair = () => {
     const { port1, port2 } = new MessageChannel()
@@ -279,7 +279,7 @@ export const identityOutlivesTheContextThatMintedIt = async (_transport: Transpo
  *  revives a fresh one, but the id travels with the value, so the pair stabilises on that object and
  *  a send back still lands on the object context 3 never stopped holding. Same identity, new local
  *  object for the context that forgot. */
-export const identityRebindsOnTheContextThatForgot = async (_transport: Transport) => {
+export const identityRebindsOnTheContextThatForgot = async () => {
   const seen = { disposesAtC3: 0 }
   const countingPair = () => {
     const { port1, port2 } = new MessageChannel()
@@ -461,7 +461,7 @@ const keptOnceStopped = async (connect: (here: Transport, there: Transport) => P
 }
 
 /** An app keeps what it got from a worker in an object of its own, and hands the worker a callback that reaches it. */
-export const aStoppedConnectionFreesWhatItsFunctionsReach = async (_transport: Transport) => {
+export const aStoppedConnectionFreesWhatItsFunctionsReach = async () => {
   const player = await keptOnceStopped(async (here, there) => {
     const api = { watch: async (_onChange: () => unknown) => {} }
     expose(api, { transport: there })
@@ -474,7 +474,7 @@ export const aStoppedConnectionFreesWhatItsFunctionsReach = async (_transport: T
 }
 
 /** A listener nearly always reaches the target it listens to. */
-export const aStoppedConnectionFreesWhatItsListenersReach = async (_transport: Transport) => {
+export const aStoppedConnectionFreesWhatItsListenersReach = async () => {
   const player = await keptOnceStopped(async (here, there) => {
     const api = { events: new EventTarget(), ping: async () => {} }
     expose(api, { transport: there })
@@ -491,7 +491,7 @@ export const aStoppedConnectionFreesWhatItsListenersReach = async (_transport: T
 
 /** An open write or signal is held by its connection, which nothing holds once the other side is gone. The browsers keep a
  *  stream with an open read themselves. */
-export const aStoppedConnectionFreesWhatIsOpen = async (_transport: Transport) => {
+export const aStoppedConnectionFreesWhatIsOpen = async () => {
   const player = await keptOnceStopped(async (here, there) => {
     const never = new AbortController()
     const api = {
@@ -510,7 +510,7 @@ export const aStoppedConnectionFreesWhatIsOpen = async (_transport: Transport) =
 }
 
 /** What cleans up after a revived event target stays with the connection, so it must not reach the listeners of the user. */
-export const aDroppedEventTargetIsFreedAfterItsConnectionEnded = async (_transport: Transport) => {
+export const aDroppedEventTargetIsFreedAfterItsConnectionEnded = async () => {
   const { port1, port2 } = new MessageChannel()
   const api = { events: new EventTarget(), ping: async () => {} }
   expose(api, { transport: port1 })
@@ -632,7 +632,7 @@ export const aSignalIsKeptWhileItCanAbort = async (transport: Transport) => {
 }
 
 /** A peer up to 0.6.18 never says when nobody can abort a signal any more, and each of its requests brings one. */
-export const aSignalOfAnOlderPeerIsNotKept = async (_transport: Transport) => {
+export const aSignalOfAnOlderPeerIsNotKept = async () => {
   const { port1, port2 } = new MessageChannel()
   const json = (port: MessagePort): Transport => ({
     isJson: true,
@@ -654,18 +654,19 @@ export const aSignalOfAnOlderPeerIsNotKept = async (_transport: Transport) => {
 }
 
 /** Nothing was lost, so a page that is shown again must not say so. Chromium collects a port that was never started. */
-export const aPromiseNobodyCanSettleIsNotLost = async (transport: Transport) => {
+export const aPromiseNobodyCanSettleIsNotLost = async () => {
+  const transport = window
   const value = { give: async () => ({ later: new Promise(() => {}) }) }
   expose(value, { transport })
   const remote = await expose<typeof value>({}, { transport })
   const { later } = await remote.give()
   await collect()
-  globalThis.dispatchEvent?.(Object.assign(new Event('pageshow'), { persisted: true }))
+  dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
   expect(await outcome(later, 3_000)).to.equal('waits')
 }
 
 /** The other side may have forgotten the port by then, and would keep an entry that nobody takes. */
-export const aPortIsClosedOnce = async (_transport: Transport) => {
+export const aPortIsClosedOnce = async () => {
   const { port1, port2 } = new MessageChannel()
   const { emit, ...rest } = makeJsonTransport(port1)
   const closed: string[] = []
@@ -678,30 +679,4 @@ export const aPortIsClosedOnce = async (_transport: Transport) => {
   for (let i = 0; i < 5; i++) await outcome(remote.take(new Boom()))
   await collect()
   expect(closed.length).to.equal(new Set(closed).size)
-}
-
-export const gc = {
-  aPromiseNobodyCanSettleIsNotLost,
-  aPortIsClosedOnce,
-  anOpenAnswerSurvivesACollection,
-  aDroppedStreamCancelsItsSource,
-  aSignalIsKeptWhileItCanAbort,
-  aSignalOfAnOlderPeerIsNotKept,
-  aStoppedConnectionFreesWhatItsFunctionsReach,
-  aStoppedConnectionFreesWhatItsListenersReach,
-  aStoppedConnectionFreesWhatIsOpen,
-  aDroppedEventTargetIsFreedAfterItsConnectionEnded,
-  droppedRelayedPortClosesTheSenderSide,
-  closingARevivedPortClosesTheSenderSide,
-  relayedNestedPortSurvivesGcAfterTransfer,
-  identityChainUnwindsFromTheOrigin,
-  identityRebindsOnTheContextThatForgot,
-  identityDropReleasesThePeersPin,
-  identityOutlivesTheContextThatMintedIt,
-  gcBracketCollectsUnreferencedObject,
-  revivedEventTargetDroppedWithoutListenerIsCollected,
-  revivedFunctionDroppedIsCollected,
-  revivedEventTargetDropTearsDownSource,
-  funcDropDoesNotRejectPending,
-  revivedPortDropSendsCloseToBoxSide,
 }

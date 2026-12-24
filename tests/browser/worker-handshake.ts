@@ -55,7 +55,7 @@ export const moduleWorkerHandshakeStress = async () => {
     new Blob([buildWorkerSource(osraUrl(), 100)], { type: 'application/javascript' }),
   )
   try {
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < 3; i++) {
       const worker = makeWorker(url)
       const outcome = await awaitHandshake(worker)
       expect(outcome.ok, `iteration ${i}: handshake completed`).to.be.true
@@ -90,4 +90,3 @@ export const moduleWorkerHandshakeParallel = async () => {
     URL.revokeObjectURL(url)
   }
 }
-

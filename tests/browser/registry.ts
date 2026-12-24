@@ -3,8 +3,8 @@ import type { Transport } from '../../src'
 import { base } from './base-tests'
 import * as base64 from './base64'
 import * as binaryTransport from './binary-transport'
-import { baseMemory } from './base-memory-tests'
-import { gc } from './gc-tests'
+import * as baseMemory from './base-memory-tests'
+import * as gc from './gc-tests'
 import * as cbor from './cbor'
 import * as connectionContext from './connection-context'
 import * as customRevivables from './custom-revivables'
@@ -14,7 +14,6 @@ import * as transferTests from './transfer'
 import * as eventPort from './event-port'
 import * as gettingStarted from './getting-started'
 import * as lifecycle from './lifecycle'
-import * as messageChannel from './message-channel-transport'
 import * as pageReturn from './page-return'
 import * as platformTransports from './platform-transports'
 import * as portInPortTests from './port-in-port'
@@ -31,6 +30,10 @@ const fns = <Fn extends (...args: any[]) => any>(o: Record<string, unknown>): Re
   Object.fromEntries(
     Object.entries(o).filter((entry): entry is [string, Fn] => typeof entry[1] === 'function'),
   )
+
+/** The tests of a suite for one transport. One that takes no transport has its own, so it runs beside the first only. */
+export const testsFor = <Test extends (...args: any[]) => unknown>(suite: Readonly<Record<string, Test>>, first: boolean) =>
+  Object.entries(suite).filter(([, test]) => first || test.length > 0)
 
 export const transportTests: Readonly<Record<string, Readonly<Record<string, (transport: Transport) => Promise<void>>>>> = {
   Base: base,
@@ -75,7 +78,6 @@ export const standaloneTests: Readonly<Record<string, Readonly<Record<string, ()
   GettingStarted: fns(gettingStarted),
   IdentityChain: fns(identityChain),
   Lifecycle: fns(lifecycle),
-  MessageChannelTransport: fns(messageChannel),
   PageReturn: fns(pageReturn),
   PlatformTransports: fns(platformTransports),
   PortInPort: {

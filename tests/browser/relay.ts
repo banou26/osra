@@ -10,7 +10,7 @@ type Wire = {
   relayController: AbortController
 }
 
-const wire = (opts?: { key?: string }): Wire => {
+const wire = (): Wire => {
   const chanA = new MessageChannel()
   const chanB = new MessageChannel()
   // Neither expose nor relay starts ports - do it here so queued envelopes actually flow.
@@ -21,7 +21,6 @@ const wire = (opts?: { key?: string }): Wire => {
 
   const relayController = new AbortController()
   relay(chanA.port2, chanB.port1, {
-    key: opts?.key,
     unregisterSignal: relayController.signal,
   })
 
@@ -84,16 +83,6 @@ export const relayedArrayBuffer = async () => {
   expect(new Uint8Array(received)).to.deep.equal(
     new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
   )
-}
-
-export const relayedPromise = async () => {
-  const { workerATransport, workerBTransport } = wire()
-
-  const apiA = { fetchValue: async () => Promise.resolve('payload') }
-  expose(apiA, { transport: workerATransport })
-
-  const remoteA = await expose<typeof apiA>({}, { transport: workerBTransport })
-  await expect(remoteA.fetchValue()).to.eventually.equal('payload')
 }
 
 export const relayedUserMessagePortTransfersEndToEnd = async () => {

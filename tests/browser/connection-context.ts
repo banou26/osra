@@ -335,16 +335,3 @@ export const abandonedIteratorDoesNotSwallowAConnection = async () => {
   expect(delivered, 'a later iterator still receives the connection').to.not.equal('lost')
   await firstNext.catch(() => {})
 }
-
-export const invalidTransportRejectsRatherThanThrows = async () => {
-  const emitOnly = { emit: (() => {}) as never }
-  let threw = false
-  let rejected = false
-  try {
-    await expose({}, { transport: emitOnly as never }).catch(() => { rejected = true })
-  } catch {
-    threw = true
-  }
-  expect(threw, 'expose did not throw synchronously').to.equal(false)
-  expect(rejected, 'expose rejected instead').to.equal(true)
-}

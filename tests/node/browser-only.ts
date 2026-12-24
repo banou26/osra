@@ -9,5 +9,6 @@ export const browserOnly: Readonly<Record<string, string>> = {
   WorkerChannels: 'real Worker, and the Gecko port queue behaviour it pins; node workers are covered by WorkerThreads',
   GettingStarted: 'the examples use a browser Worker; the same examples run over worker_threads in WorkerThreads',
   'IdentityChain/identityRoundTripsThroughAWorker': 'blob-URL module Worker; see WorkerThreads',
+  'GcTests/aPromiseNobodyCanSettleIsNotLost': 'node has no page that is shown again',
   'Transfer/offscreenCanvasTransfersAsCanvas': 'OffscreenCanvas is a browser API; node has no canvas or 2d raster context',
 }

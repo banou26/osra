@@ -55,14 +55,14 @@ export const broadcastUnwrappedWorks = async (transport: Transport) => {
   expect(new Uint8Array(buffer)[0]).to.equal(9)
 }
 
-export const transferIsIdempotent = async (_transport: Transport) => {
+export const transferIsIdempotent = async () => {
   const buffer = new ArrayBuffer(64)
   const once = transfer(buffer)
   const twice = transfer(once)
   expect(twice).to.equal(once)
 }
 
-export const transferIsIdempotentTypedArray = async (_transport: Transport) => {
+export const transferIsIdempotentTypedArray = async () => {
   const u8 = new Uint8Array(32)
   const once = transfer(u8)
   const twice = transfer(once)
@@ -659,7 +659,7 @@ export const plainWritableWrittenChunksAreCopied = async (transport: Transport) 
   expect(u8.byteLength).to.equal(1024)
 }
 
-export const nonTransferablesAreNoOp = async (_transport: Transport) => {
+export const nonTransferablesAreNoOp = async () => {
   expect(transfer(42)).to.equal(42)
   expect(transfer('hi')).to.equal('hi')
   expect(transfer(true)).to.equal(true)
@@ -785,39 +785,4 @@ export const audioDataTransferDetachesSource = async (transport: Transport) => {
   expect(result.isAudioData).to.equal(true)
   expect(result.frames).to.equal(8)
   expect(audio.format).to.equal(null)
-}
-
-export const tests = {
-  unwrappedBufferIsCopied,
-  transferredBufferIsDetached,
-  broadcastUnwrappedWorks,
-  transferIsIdempotent,
-  transferIsIdempotentTypedArray,
-  transferTwiceInlineStillTransfers,
-  transferTypedArrayMovesUnderlyingBuffer,
-  transferReadableStream,
-  plainStreamChunkBuffersAreCopied,
-  transferStreamMovesChunkBuffers,
-  transferStreamMovesNestedChunkBuffers,
-  transferStreamPropagatesToNestedStream,
-  transferResponseMovesBodyChunks,
-  transferRequestMovesBodyChunks,
-  transferWritableMovesWrittenChunks,
-  plainWritableWrittenChunksAreCopied,
-  transferStreamMovesManyChunksBeyondFirstWindow,
-  transferStreamAsReturnValueMovesChunks,
-  transferWritableMovesNestedChunkBuffers,
-  transferStreamMovesDataViewChunks,
-  transferDataViewMovesUnderlyingBuffer,
-  transferTypedArrayPartialViewKeepsOriginal,
-  transferStreamMovesVideoFrameChunks,
-  queuedEventPortMessagesDoNotInheritTransfer,
-  rpcDuringTransferBoxingDoesNotInheritTransfer,
-  nonTransferablesAreNoOp,
-  transferDoesNotCrashNonTransferable,
-  messagePortStillTransfersWithoutWrapper,
-  transferredBufferDataRoundTrips,
-  offscreenCanvasTransfersAsCanvas,
-  videoFrameTransferDetachesSource,
-  audioDataTransferDetachesSource,
 }

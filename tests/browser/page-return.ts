@@ -432,9 +432,10 @@ export const aStreamDroppedUnreadIsNotCompared = () => pageAndWorker(true, async
     does.stream!('one')
     does['stream ends']!()
   }
-  await collect()
   // Firefox and WebKit keep a port whose other end lives, see stopped-worker.spec.ts
-  if ('process' in globalThis) expect(await compared()).to.deep.equal(before)
+  if (!('process' in globalThis)) return
+  await collect()
+  expect(await compared()).to.deep.equal(before)
 })
 
 /** It would stay for as long as the connection. */

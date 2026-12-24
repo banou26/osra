@@ -6,7 +6,7 @@ export default defineConfig({
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
   fullyParallel: true,
-  // half of the time a test waits
+  // a test waits for half of its time, so more of them fit than there are cores
   workers: process.env.CI ? 4 : undefined,
   testDir: './tests/browser',
   testMatch: '**/*.spec.ts',

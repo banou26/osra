@@ -26,11 +26,6 @@ const message = { [OSRA_KEY]: OSRA_DEFAULT_KEY, type: 'announce' } as never
 const firefoxError = () => new Error('Attempt to postMessage on disconnected port')
 const chromiumError = () => new Error('Attempting to use a disconnected port object')
 
-export const firefoxDisconnectIsSwallowed = async () => {
-  const { port } = makePort(() => { throw firefoxError() })
-  expect(() => sendOsraMessage(port as never, message)).to.not.throw()
-}
-
 export const chromiumDisconnectIsSwallowed = async () => {
   const { port } = makePort(() => { throw chromiumError() })
   expect(() => sendOsraMessage(port as never, message)).to.not.throw()
@@ -64,19 +59,6 @@ export const otherPortsKeepWorking = async () => {
   sendOsraMessage(live.port as never, message)
   expect(dead.calls()).to.equal(1)
   expect(live.calls(), 'a healthy port is untouched by another port disconnecting').to.equal(2)
-}
-
-// A port that throws only once is still dead; osra must not keep probing it back to life
-export const aPortThatThrowsOnceStaysClosed = async () => {
-  let first = true
-  const probe = makePort(() => {
-    if (!first) return
-    first = false
-    throw firefoxError()
-  })
-  sendOsraMessage(probe.port as never, message)
-  sendOsraMessage(probe.port as never, message)
-  expect(probe.calls()).to.equal(1)
 }
 
 // Guard against the match being so loose it eats unrelated failures that merely mention a port

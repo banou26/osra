@@ -59,11 +59,13 @@ const answer = async (page: import('@playwright/test').Page, source: string, { u
     }
     void start().then((value) => { Object.assign(globalThis, { value }) })
   }, { osraUrl: `${base}/build/index.js`, source, use: use?.toString(), transport: json ? jsonOver('unheld') : 'unheld' })
-  for (let i = 0; i < 40; i++) {
+  let value: unknown
+  for (let i = 0; i < 40 && value === undefined; i++) {
     await page.requestGC()
     await page.waitForTimeout(100)
+    value = await page.evaluate(() => (globalThis as { value?: unknown }).value)
   }
-  return page.evaluate(() => (globalThis as { value?: unknown }).value)
+  return value
 }
 
 test.describe('UnheldWorker', () => {

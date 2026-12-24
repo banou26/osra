@@ -4,7 +4,10 @@ export default defineConfig({
   // 5s is a deliberate hang-catcher locally; CI needs headroom for WebKit cold starts
   timeout: process.env.CI ? 15_000 : 5_000,
   retries: process.env.CI ? 1 : 0,
+  reporter: 'list',
   fullyParallel: true,
+  // half of the time a test waits
+  workers: process.env.CI ? 4 : undefined,
   testDir: './tests/browser',
   testMatch: '**/*.spec.ts',
   webServer: [

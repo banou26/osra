@@ -471,8 +471,11 @@ export const aPortPassedOnToAConnectionThatRefuses = async () => {
   const [first, second] = [transportPair(false), transportPair(false)]
   const heard: unknown[] = []
   let refuses = false
+  // a port of osra's own goes when nobody holds it, whoever listens
+  const held: MessagePort[] = []
   const last = {
     take: async (port: MessagePort) => {
+      held.push(port)
       port.addEventListener('message', ({ data }) => { heard.push(data) })
       port.start()
     },
@@ -497,6 +500,7 @@ export const aPortPassedOnToAConnectionThatRefuses = async () => {
   }
   await new Promise(resolve => setTimeout(resolve, 50))
   expect(heard).to.deep.equal(['one', 'refused', 'three'])
+  expect(held).to.have.length(1)
 }
 
 export const aPortCrossesItsOwnChannel = async () => {

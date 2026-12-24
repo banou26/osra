@@ -28,6 +28,18 @@ export const outcome = (promise: Promise<unknown>, patience = 1_000): Promise<un
   new Promise(resolve => setTimeout(resolve, patience, 'waits')),
 ])
 
+// One collection of garbage: index.spec.ts asks the browser for it, node/run.ts has node's own
+declare const __osraCollect: () => Promise<void>
+
+/** Collects garbage until `done`. Without it ten times, for what has to stay or cannot be seen to go. */
+export const collect = async (done?: () => boolean) => {
+  for (let i = 0; i < (done ? 100 : 10) && !done?.(); i++) {
+    // a WeakRef that was looked at holds its object until the task ends, and a FinalizationRegistry calls back in one of its own
+    await new Promise(resolve => setTimeout(resolve, 50))
+    await __osraCollect()
+  }
+}
+
 /** Hex of a byte view. `Uint8Array.prototype.toHex` is not in node 22 or 24, which the node runner
  *  also targets, so the tests spell it out. */
 export const toHex = (bytes: Uint8Array): string =>

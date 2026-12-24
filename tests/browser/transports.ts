@@ -47,7 +47,7 @@ export const transports: readonly TransportEntry[] = [
   {
     name: 'Web',
     factory: () => window,
-    memoryIterations: 100_000,
+    memoryIterations: 20_000,
     memoryThreshold: 1_000_000,
   },
   {

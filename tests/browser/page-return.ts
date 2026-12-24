@@ -5,7 +5,7 @@ import { expect } from 'chai'
 
 import { context, expose } from '../../src/index'
 import { OSRA_KEY } from '../../src/types'
-import { outcome } from './utils'
+import { collect, outcome } from './utils'
 
 const LOST = 'osra: a message was lost or failed to deserialize'
 // Both sides may have to look twice, half a second apart
@@ -17,12 +17,6 @@ type Named = { type: string }
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms))
 /** Until what is on its way has arrived, also when the machine stands still for a moment: by turns, not by the clock. */
 const settle = async () => { for (let i = 0; i < 10; i++) await sleep(5) }
-/** Collects garbage, which only node lets a test of this file do. */
-const collect = async () => {
-  const { __osraForceGc } = globalThis as { __osraForceGc?: () => Promise<void> }
-  await __osraForceGc?.()
-  return !!__osraForceGc
-}
 
 /** A page and its worker, both in this realm, as Safari treats them (measured 2026-12-23, Safari 27.2): it keeps the page when the
  *  user leaves, loses what the worker sends just then, and tells no port that its other end has closed. */
@@ -438,7 +432,9 @@ export const aStreamDroppedUnreadIsNotCompared = () => pageAndWorker(true, async
     does.stream!('one')
     does['stream ends']!()
   }
-  if (await collect()) expect(await compared()).to.deep.equal(before)
+  await collect()
+  // Firefox and WebKit keep a port whose other end lives, see stopped-worker.spec.ts
+  if ('process' in globalThis) expect(await compared()).to.deep.equal(before)
 })
 
 /** It would stay for as long as the connection. */

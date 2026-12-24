@@ -6,14 +6,11 @@ import { expect } from 'chai'
 import { canTransferTransport, expose, identity } from '../../src/index'
 import { EventChannel, EventPort } from '../../src/utils/event-channel'
 import { Boom, withBoom } from './custom-revivables'
-import { makeJsonTransport, outcome } from './utils'
-
-// wired up by the spec runner via page.exposeFunction, and waits for FinalizationRegistry callbacks
-declare const __osraForceGc: () => Promise<void>
+import { collect, makeJsonTransport, outcome } from './utils'
 
 export const gcBracketCollectsUnreferencedObject = async (_transport: Transport) => {
   const probe = new WeakRef({ marker: 'unreferenced' })
-  await __osraForceGc()
+  await collect(() => probe.deref() === undefined)
   expect(probe.deref(), 'plain object with no retaining refs should be collected').to.equal(undefined)
 }
 
@@ -25,7 +22,7 @@ export const revivedEventTargetDroppedWithoutListenerIsCollected = async (transp
 
   const etRef = new WeakRef(remote.et)
   ;(remote as { et?: unknown }).et = undefined
-  await __osraForceGc()
+  await collect(() => etRef.deref() === undefined)
   expect(etRef.deref(), 'revived EventTarget should be collected when user never added a listener').to.equal(undefined)
 }
 
@@ -36,7 +33,7 @@ export const revivedFunctionDroppedIsCollected = async (transport: Transport) =>
   const remote = await expose<typeof value>({}, { transport })
   const fooRef = new WeakRef(remote.foo)
   ;(remote as { foo?: unknown }).foo = undefined
-  await __osraForceGc()
+  await collect(() => fooRef.deref() === undefined)
   expect(fooRef.deref(), 'revived function should be collected after dropping the holding reference').to.equal(undefined)
 }
 
@@ -82,7 +79,7 @@ export const revivedEventTargetDropTearsDownSource = async (transport: Transport
 
   const etRef = new WeakRef(remote.et)
   ;(remote as { et?: unknown }).et = undefined
-  await __osraForceGc()
+  await collect(() => forwarderLive === 0)
   expect(etRef.deref(), 'revived EventTarget should be collected after drop').to.equal(undefined)
 
   const probeBefore = await remote.probe()
@@ -107,7 +104,7 @@ export const funcDropDoesNotRejectPending = async (transport: Transport) => {
   await new Promise(r => setTimeout(r, 50))
 
   ;(remote as { slow?: unknown }).slow = undefined
-  await __osraForceGc()
+  await collect()
 
   const settled = await Promise.race([
     callPromise,
@@ -138,7 +135,7 @@ export const revivedPortDropSendsCloseToBoxSide = async (transport: Transport) =
 
   const portRef = new WeakRef(holder.port as object)
   holder.port = undefined
-  await __osraForceGc()
+  await collect(() => closes > 0)
   expect(portRef.deref(), 'revived port should be collected after drop').to.equal(undefined)
 
   await new Promise(r => setTimeout(r, 50))
@@ -157,11 +154,11 @@ export const identityDropReleasesThePeersPin = async (transport: Transport) => {
   const holder: { received?: unknown } = { received: await remote.get() }
   const receivedRef = new WeakRef(holder.received as object)
   holder.received = undefined
-  await __osraForceGc()
+  await collect()
   expect(receivedRef.deref(), 'revived identity should be held while the origin still has its value').to.not.equal(undefined)
 
   held = undefined
-  await __osraForceGc()
+  await collect(() => receivedRef.deref() === undefined)
   expect(receivedRef.deref(), 'revived identity should be released once the origin drops its value').to.equal(undefined)
 }
 
@@ -192,12 +189,12 @@ const identityChainUnwindsFromTheOrigin = async (_transport: Transport) => {
   // nothing in user code holds either of them any more, but both pins do
   middleHeld.value = undefined
   farHeld.value = undefined
-  await __osraForceGc()
+  await collect()
   expect(middleRef.deref(), 'the middle value is pinned while the origin holds its own').to.not.equal(undefined)
   expect(farRef.deref(), 'the far value is pinned while the middle holds its own').to.not.equal(undefined)
 
   origin = undefined
-  await __osraForceGc()
+  await collect(() => middleRef.deref() === undefined && farRef.deref() === undefined)
   expect(middleRef.deref(), 'the middle pin is released when the origin drops its value').to.equal(undefined)
   expect(farRef.deref(), 'the far pin is released when the middle value goes with it').to.equal(undefined)
 }
@@ -261,11 +258,10 @@ export const identityOutlivesTheContextThatMintedIt = async (_transport: Transpo
     return ref
   })()
 
-  for (let i = 0; i < 12 && ownedRef.deref() !== undefined; i++) await __osraForceGc()
+  await collect(() => ownedRef.deref() === undefined)
   expect(ownedRef.deref(), 'context 1 let its own value go').to.equal(undefined)
 
-  // the unwind is one collection per hop, so it needs more than one bracket
-  for (let i = 0; i < 12 && seen.disposesAtC3 === 0; i++) await __osraForceGc()
+  await collect(() => seen.disposesAtC3 > 0)
   expect(seen.disposesAtC3, 'the dispose reached context 3, without which the next assertion proves nothing')
     .to.be.greaterThan(0)
 
@@ -331,9 +327,9 @@ export const identityRebindsOnTheContextThatForgot = async (_transport: Transpor
     return ref
   })()
 
-  for (let i = 0; i < 12 && ownedRef.deref() !== undefined; i++) await __osraForceGc()
+  await collect(() => ownedRef.deref() === undefined)
   expect(ownedRef.deref(), 'context 1 let its own value go').to.equal(undefined)
-  for (let i = 0; i < 12 && seen.disposesAtC3 === 0; i++) await __osraForceGc()
+  await collect(() => seen.disposesAtC3 > 0)
   // the dispose is what deletes context 2's record too, so this is the control for BOTH halves
   expect(seen.disposesAtC3, 'context 2 let go, which is what forgets the id on both sides')
     .to.be.greaterThan(0)
@@ -371,7 +367,7 @@ export const relayedNestedPortSurvivesGcAfterTransfer = async (transport: Transp
 
   try {
     await remoteInner.takePort(nested.port2)
-    await __osraForceGc()
+    await collect()
     nested.port1.start()
     nested.port1.postMessage('survived-gc')
     expect(await pingPromise).to.equal('survived-gc')
@@ -435,7 +431,7 @@ export const droppedRelayedPortClosesTheSenderSide = async (transport: Transport
     return { port1, port2Ref: new WeakRef(port2) }
   })()
   try {
-    await __osraForceGc()
+    await collect()
     if (control.port2Ref.deref() !== undefined) return
     expect(portRef.deref() === undefined, 'revived port should be collected after drop').to.equal(true)
     await new Promise(r => setTimeout(r, 50))
@@ -473,7 +469,7 @@ export const aStoppedConnectionFreesWhatItsFunctionsReach = async (_transport: T
     await player.remote.watch(() => player)
     return player
   })
-  await __osraForceGc()
+  await collect(() => player.deref() === undefined)
   expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
 }
 
@@ -489,7 +485,7 @@ export const aStoppedConnectionFreesWhatItsListenersReach = async (_transport: T
     await remote.ping()
     return player
   })
-  await __osraForceGc()
+  await collect(() => player.deref() === undefined)
   expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
 }
 
@@ -509,7 +505,7 @@ export const aStoppedConnectionFreesWhatIsOpen = async (_transport: Transport) =
     void (await remote.sink()).getWriter().write(1).then(() => player)
     return player
   })
-  await __osraForceGc()
+  await collect(() => player.deref() === undefined)
   expect(player.deref() === undefined, 'nothing holds the stopped connection').to.equal(true)
 }
 
@@ -531,7 +527,7 @@ export const aDroppedEventTargetIsFreedAfterItsConnectionEnded = async (_transpo
     connection.abort()
     return new WeakRef(player)
   })()
-  await __osraForceGc()
+  await collect(() => player.deref() === undefined)
   expect(player.deref() === undefined, 'only the rest of the connection is held').to.equal(true)
   expect(held.ping, 'and that is still held here').to.not.equal(undefined)
 }
@@ -581,7 +577,7 @@ export const anOpenAnswerSurvivesACollection = async (transport: Transport) => {
   void remote.wait(controller.signal).catch(error => { note('signal')(error.message) })
   void remote.wait(AbortSignal.any([controller.signal])).catch(error => { note('derived signal')(error.message) })
   await new Promise(resolve => setTimeout(resolve, 50))
-  await __osraForceGc()
+  await collect()
   controller.abort(new Error('arrived'))
   await remote.settle()
   await new Promise(resolve => setTimeout(resolve, 100))
@@ -615,7 +611,7 @@ export const aDroppedStreamCancelsItsSource = async (transport: Transport) => {
     await reader.cancel()
     return new WeakRef(reader)
   })()
-  await __osraForceGc()
+  await collect(() => cancelled.length === 5 && reader.deref() === undefined)
   expect(cancelled.sort()).to.deep.equal(['cancelled', 'read once', 'unread', 'unread, with data', 'written once'])
   expect(reader.deref() === undefined, 'a cancelled read is over').to.equal(true)
 }
@@ -628,10 +624,10 @@ export const aSignalIsKeptWhileItCanAbort = async (transport: Transport) => {
   const remote = await expose<typeof api>({}, { transport })
   const held: { controller?: AbortController } = { controller: new AbortController() }
   await (async () => { await remote.hear(held.controller!.signal) })()
-  await __osraForceGc()
+  await collect()
   expect(revived[0]!.deref() === undefined, 'it can still abort').to.equal(false)
   held.controller = undefined
-  await __osraForceGc()
+  await collect(() => revived[0]!.deref() === undefined)
   expect(revived[0]!.deref() === undefined, 'nobody can abort it any more').to.equal(true)
 }
 
@@ -652,7 +648,7 @@ export const aSignalOfAnOlderPeerIsNotKept = async (_transport: Transport) => {
   const remote = await expose<typeof api>({}, { transport: json(port2) })
   const controller = new AbortController()
   await (async () => { await remote.hear(controller.signal) })()
-  await __osraForceGc()
+  await collect(() => revived[0]!.deref() === undefined)
   expect(controller.signal.aborted, 'its source is still here').to.equal(false)
   expect(revived[0]!.deref() === undefined, 'nothing holds the signal').to.equal(true)
 }
@@ -663,7 +659,7 @@ export const aPromiseNobodyCanSettleIsNotLost = async (transport: Transport) => 
   expose(value, { transport })
   const remote = await expose<typeof value>({}, { transport })
   const { later } = await remote.give()
-  await __osraForceGc()
+  await collect()
   globalThis.dispatchEvent?.(Object.assign(new Event('pageshow'), { persisted: true }))
   expect(await outcome(later, 3_000)).to.equal('waits')
 }
@@ -680,7 +676,7 @@ export const aPortIsClosedOnce = async (_transport: Transport) => {
   } }, revivableModules: withBoom })
   const remote = await expose<typeof value, ReturnType<typeof withBoom>>({}, { transport: makeJsonTransport(port2), revivableModules: withBoom })
   for (let i = 0; i < 5; i++) await outcome(remote.take(new Boom()))
-  await __osraForceGc()
+  await collect()
   expect(closed.length).to.equal(new Set(closed).size)
 }
 

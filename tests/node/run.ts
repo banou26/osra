@@ -22,13 +22,17 @@ use(chaiAsPromised)
 const gc = (globalThis as { gc?: () => void }).gc
 if (!gc) throw new Error('run with --expose-gc: the GC and memory tests need globalThis.gc')
 
-const forceGc = async () => {
-  for (let i = 0; i < 10; i++) {
+Object.assign(globalThis, { __osraCollect: async () => { gc() } })
+
+/** The heap as soon as it is no larger than `enough`, or once ten collections are over */
+const heapUsed = async (enough = 0) => {
+  for (let i = 0; ; i++) {
     gc()
-    await new Promise(resolve => setTimeout(resolve, 50))
+    const { heapUsed } = process.memoryUsage()
+    if (heapUsed <= enough || i === 10) return heapUsed
+    await new Promise(resolve => setTimeout(resolve, 10))
   }
 }
-;(globalThis as { __osraForceGc?: () => Promise<void> }).__osraForceGc = forceGc
 
 const skip = (group: string, name: string) => browserOnly[`${group}/${name}`] ?? browserOnly[group] ?? false
 
@@ -53,11 +57,9 @@ for (const t of nodeTransports) {
     describe('MemoryLeaks', () => {
       for (const [name, fn] of Object.entries(memoryTests)) {
         test(name, { skip: skip('MemoryLeaks', name), timeout: MEMORY_TEST_TIMEOUT_MS }, async () => {
-          await forceGc()
-          const initial = process.memoryUsage().heapUsed
+          const initial = await heapUsed()
           await fn(t.factory(), t.memoryIterations)
-          await forceGc()
-          const growth = process.memoryUsage().heapUsed - initial
+          const growth = await heapUsed(initial + t.memoryThreshold) - initial
           if (growth > t.memoryThreshold) throw new Error(`Memory leak detected: ${growth} bytes growth`)
         })
       }

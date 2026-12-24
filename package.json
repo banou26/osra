@@ -75,7 +75,6 @@
     "@types/chai": "^5.2.3",
     "@types/chai-as-promised": "^8.0.2",
     "@types/chrome": "^0.1.43",
-    "@types/firefox-webext-browser": "^143.0.0",
     "@types/node": "^25.0.2",
     "@types/webextension-polyfill": "^0.12.5",
     "chai": "^5.3.3",

@@ -82,10 +82,6 @@ const resolvers = {
       if (!bgInitiatedContentApi) throw new Error('Background-initiated connection not established')
       return bgInitiatedContentApi.processInContent(data)
     },
-    getCallback: async () => {
-      if (!bgInitiatedContentApi) throw new Error('Background-initiated connection not established')
-      return bgInitiatedContentApi.contentCallback()
-    },
     getDate: async () => {
       if (!bgInitiatedContentApi) throw new Error('Background-initiated connection not established')
       return bgInitiatedContentApi.getContentDate()

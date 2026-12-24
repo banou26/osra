@@ -63,7 +63,9 @@ jobs:
       - run: npm ci
       - run: npx playwright install --with-deps ${{ matrix.browser }}
       - run: npm test -- --project=${{ matrix.browser }}
-      # the extension suite needs a headed browser with a display, so it is intentionally not part of CI
+      # an extension loads only in a browser with a window, so it needs a display
+      - if: matrix.browser == 'chromium'
+        run: xvfb-run npm run test-extension
 
   # The same registry under node, on the two LTS lines users run. Node 22 and 24 lack the ES2026
   # Uint8Array base64 methods, so this is also where the JSON transport's fallback is exercised for real.

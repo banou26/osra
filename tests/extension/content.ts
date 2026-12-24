@@ -2,7 +2,7 @@ import { Resolvers as BackgroundResolvers } from './background'
 
 import { expose } from '../../src/index'
 import * as contentTests from './content-tests'
-import { setApi, setBgInitiatedApi } from './content-tests'
+import { setApi } from './content-tests'
 import * as runtimeContentTests from './runtime-content-tests'
 import { setApi as setRuntimeApi } from './runtime-content-tests'
 import * as portDisconnectTests from './port-disconnect-tests'
@@ -41,9 +41,9 @@ const main = async () => {
 
   chrome.runtime.onConnect.addListener(async (port) => {
     if (port.name.startsWith('bg-to-content-')) {
-      setBgInitiatedApi(await expose<BackgroundResolvers>(resolvers, {
+      await expose<BackgroundResolvers>(resolvers, {
         transport: { isJson: true, emit: port, receive: port }
-      }))
+      })
     }
   })
 

@@ -6,14 +6,9 @@ import type { TestAPI } from './types'
 use(chaiAsPromised)
 
 let api: TestAPI
-let bgInitiatedApi: TestAPI | null = null
 
 export const setApi = (newApi: TestAPI) => {
   api = newApi
-}
-
-export const setBgInitiatedApi = (newApi: TestAPI) => {
-  bgInitiatedApi = newApi
 }
 
 export const echo = () => base.echo(api)

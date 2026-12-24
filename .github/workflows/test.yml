@@ -3,17 +3,23 @@ name: test
 on:
   push:
     branches: [main]
+    # a release changes this file, and publish.yml goes by its run. Everything else that lands here has passed as a pull request
+    paths: [package.json]
   pull_request:
 
 # reads the repo and nothing else; the default token is write-scoped on a push to main
 permissions:
   contents: read
 
+concurrency:
+  group: test-${{ github.ref }}
+  # nobody waits for the commit before the last one of a pull request, but a release always finishes
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  test:
-    # Playwright 1.58 installs no browsers on ubuntu-latest since it became 26.04 (2026-11-17)
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
+  types:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -25,7 +31,6 @@ jobs:
       - run: npm ci
       # vite-plus, its vite alias and the vitest override move together; reads the lockfile only
       - run: npm run test-toolchain
-      - run: npx playwright install --with-deps chromium firefox webkit
       # build before type-check: examples/ import 'osra' via the package self-reference
       - run: npm run build
       # osra declares no dependencies, so a bare import in a shipped .d.ts is one the consumer cannot resolve
@@ -38,7 +43,26 @@ jobs:
       # the compile error for a value that cannot cross is two lines, the second naming the bad field;
       # a union in the value parameter type adds a third and rejects union-typed values
       - run: npm run check-error-chain
-      - run: npm test
+
+  browser:
+    # Playwright 1.58 installs no browsers on ubuntu-latest since it became 26.04 (2026-11-17)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, firefox, webkit]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npx playwright install --with-deps ${{ matrix.browser }}
+      - run: npm test -- --project=${{ matrix.browser }}
       # the extension suite needs a headed browser with a display, so it is intentionally not part of CI
 
   # The same registry under node, on the two LTS lines users run. Node 22 and 24 lack the ES2026
@@ -49,16 +73,22 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [22, 24]
+        include:
+          - { node: 22, tests: --test-skip-pattern=MemoryLeaks }
+          - { node: 24, tests: --test-skip-pattern=MemoryLeaks }
+          # as long as all the others together. Once is enough: what osra keeps does not depend on the version
+          - { node: 24, tests: --test-name-pattern=MemoryLeaks }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: ${{ matrix.node-version }}
+          node-version: ${{ matrix.node }}
           cache: npm
       - run: npm ci
       - run: npm run test-node
+        env:
+          NODE_OPTIONS: ${{ matrix.tests }}
       # a CommonJS consumer's require('osra'), which Node serves an ES module from 22.12
       - run: npm run test-require

@@ -1356,7 +1356,7 @@ export const userReadableStreamReusesItsBuffer = async (transport: Transport) =>
 export const userValuesThatCannotCross = async (transport: Transport) => {
   const refused = () => ({ get value(): string { throw new Error('refused') } })
   const heard: string[] = []
-  let open: Array<() => void> = []
+  const open: Array<() => void> = []
   const value = {
     chunks: async () => new ReadableStream({
       start(controller) {

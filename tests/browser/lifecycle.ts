@@ -41,6 +41,21 @@ export const unregisterSignalBlocksNewConnections = async () => {
   expect(resolved).to.be.false
 }
 
+export const connectsWherePromisesHaveNoResolvers = async () => {
+  const { withResolvers } = Promise
+  Reflect.deleteProperty(Promise, 'withResolvers')
+  try {
+    const { port1, port2 } = new MessageChannel()
+    const value = { ping: async () => 'pong' }
+    void expose(value, { transport: port1 })
+    const { ping } = await expose<typeof value>({}, { transport: port2 })
+    expect(await ping()).to.equal('pong')
+  } finally {
+    // in Node all tests share it
+    Promise.withResolvers = withResolvers
+  }
+}
+
 export const keyIsolation = async () => {
   const { port1, port2 } = new MessageChannel()
   port1.start()

@@ -80,16 +80,17 @@ export const startBidirectionalConnection = <
     module.init?.(revivableContext)
   }
 
-  const { promise, resolve, reject } = Promise.withResolvers<InitMessage<TModules>['data']>()
-
-  eventTarget.addEventListener('message', function listener ({ detail }) {
-    // The answer to a check comes after the value of the other side, unless that was lost or overtaken
-    const { type, ask } = detail as { type: string, ask?: boolean }
-    if (type === 'message-port-check' && !ask) setTimeout(reject, 1_000, new Error('osra: a message was lost'))
-    if (detail.type === 'init') {
-      resolve(detail.data)
-      eventTarget.removeEventListener('message', listener)
-    }
+  // not `Promise.withResolvers`, which Firefox 115, Chrome 109 and Safari 17.3 do not have
+  const promise = new Promise<InitMessage<TModules>['data']>((resolve, reject) => {
+    eventTarget.addEventListener('message', function listener ({ detail }) {
+      // The answer to a check comes after the value of the other side, unless that was lost or overtaken
+      const { type, ask } = detail as { type: string, ask?: boolean }
+      if (type === 'message-port-check' && !ask) setTimeout(reject, 1_000, new Error('osra: a message was lost'))
+      if (detail.type === 'init') {
+        resolve(detail.data)
+        eventTarget.removeEventListener('message', listener)
+      }
+    })
   })
 
   boxMessage(value, revivableContext, data => send({ type: 'init', remoteUuid, data }))

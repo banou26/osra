@@ -114,8 +114,12 @@ export const startConnections = <
 
   const connectionQueue = createConnectionQueue<T>()
 
-  const { promise: firstConnection, resolve: resolveFirstConnection, reject: rejectRemoteValue } =
-    Promise.withResolvers<Connected<T>>()
+  let resolveFirstConnection!: (connected: Connected<T>) => void
+  let rejectRemoteValue!: (reason: unknown) => void
+  const firstConnection = new Promise<Connected<T>>((resolve, reject) => {
+    resolveFirstConnection = resolve
+    rejectRemoteValue = reject
+  })
   // Keeps a fire-and-forget `expose(value, …)` from surfacing an unhandled rejection on abort/close
   firstConnection.catch(() => {})
 

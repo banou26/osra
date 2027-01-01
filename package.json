@@ -1,6 +1,6 @@
 {
   "name": "osra",
-  "version": "0.6.19",
+  "version": "0.6.20",
   "description": "Easy communication between workers",
   "homepage": "https://github.com/banou26/osra#readme",
   "bugs": {

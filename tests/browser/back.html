@@ -1,0 +1,20 @@
+<!doctype html>
+<meta charset="utf-8">
+<script type="module">
+import { expose, identity } from '/build/index.js'
+
+const { port1, port2 } = new MessageChannel()
+const [remote] = await Promise.all([
+  expose({}, { transport: port1 }),
+  expose({ make: () => () => 'made', take: () => {} }, { transport: port2 }),
+])
+// nothing holds any of these once its call is over, and osra cleans up after each
+for (let n = 0; n < 50; n++) {
+  await (await remote.make())()
+  await remote.take(identity({}))
+}
+addEventListener('pageshow', async ({ persisted }) => {
+  if (persisted) localStorage.setItem('back', await (await remote.make())())
+})
+localStorage.setItem('ready', '')
+</script>

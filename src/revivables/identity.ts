@@ -2,6 +2,7 @@ import type { Capable, Uuid } from '../types.js'
 import type { RevivableContext, BoxBase as BoxBaseType } from './utils.js'
 import type { UnderlyingType } from '../utils/type.js'
 
+import { FinalizationRegistry } from '@banou/ponyfill/finalization-registry'
 import { BoxBase } from './utils.js'
 import { boxClaimedValue, onBoxWalkSettled, recursiveRevive } from './index.js'
 import { isTornDown, onTeardown } from '../utils/teardown.js'

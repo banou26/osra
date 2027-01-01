@@ -71,6 +71,7 @@
     "docs-check-html": "npm run check-html -w docs"
   },
   "devDependencies": {
+    "@banou/ponyfill": "^0.0.29",
     "@playwright/test": "1.58.2",
     "@types/chai": "^5.2.3",
     "@types/chai-as-promised": "^8.0.2",

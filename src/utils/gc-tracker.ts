@@ -1,3 +1,5 @@
+import { FinalizationRegistry } from '@banou/ponyfill/finalization-registry'
+
 export type GcUnregister = () => void
 
 /**

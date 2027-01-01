@@ -153,6 +153,8 @@ A relayed port you send on through osra keeps its tunnel until either end closes
 **Identities and proxies.** When a value sent with `identity()` is collected, its owner sends `identity-dispose` so the peer drops its cached copy, and a peer that had passed that value further along tells its own peer in turn, so a chain of contexts unwinds from the origin outward.\
 When an `EventTarget` proxy is collected, one call removes every listener it registered on the source, and so does the end of the connection.
 
+While the browser keeps a page for Back, what follows a collection on it waits until the page is shown again: Chromium throws a stored page out as soon as script would run in it.
+
 ## Version compatibility
 
 The wire format stays backward compatible, and negotiation is by field presence rather than a version number.

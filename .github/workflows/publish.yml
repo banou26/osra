@@ -63,7 +63,7 @@ jobs:
       # No cache: a release installs from the lockfile only, never from a cache another run saved.
       # From setup-node v6 a devEngines npm block in package.json turns caching on by itself, and
       # Vite+ has written one into package.json before, so it is switched off here explicitly.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22
           package-manager-cache: false

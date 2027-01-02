@@ -116,6 +116,8 @@ type _CapableJsonCtxNegatives = [
 type _CapableJsonCtxPositives = [
   Expect<Assignable<bigint, Capable<DefaultRevivableModule[], JsonCtx>>>,
   Expect<Assignable<Date, Capable<DefaultRevivableModule[], JsonCtx>>>,
+  Expect<Assignable<URL, Capable<DefaultRevivableModule[], JsonCtx>>>,
+  Expect<Assignable<URLSearchParams, Capable<DefaultRevivableModule[], JsonCtx>>>,
   Expect<Assignable<Map<string, number>, Capable<DefaultRevivableModule[], JsonCtx>>>,
   Expect<Assignable<Set<number>, Capable<DefaultRevivableModule[], JsonCtx>>>,
   Expect<Assignable<Promise<number>, Capable<DefaultRevivableModule[], JsonCtx>>>,
@@ -314,6 +316,8 @@ type _RemoteEventTargets = [
   Expect<Equals<Remote<EventTarget>, EventTarget>>,
   Expect<Equals<Remote<MessagePort>, MessagePort>>,
   Expect<Equals<Remote<AbortSignal>, AbortSignal>>,
+  Expect<Equals<Remote<URL>, URL>>,
+  Expect<Equals<Remote<URLSearchParams>, URLSearchParams>>,
 ]
 
 // `expose` itself, on the transports the two properties separate

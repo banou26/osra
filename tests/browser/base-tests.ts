@@ -702,6 +702,28 @@ export const userHeadersDirect = async (transport: Transport) => {
   expect(headers.get('X-B')).to.equal('2')
 }
 
+export const userUrl = async (transport: Transport) => {
+  class Link extends URL {}
+  const value = {
+    at: new URL('https://user@example.com:8080/a%20b/é?q=1&q=2&r=%26+#top'),
+    link: new Link('https://example.com/a'),
+    query: new URLSearchParams([['q', '1'], ['q', 'a b&c=é'], ['empty', '']]),
+    seen: async (at: URL, query: URLSearchParams) => [at instanceof URL, String(at), query instanceof URLSearchParams, String(query)],
+  }
+  expose(value, { transport })
+
+  const { at, link, query, seen } = await expose<typeof value>({}, { transport })
+
+  expect(at).to.be.instanceOf(URL)
+  expect(at.href).to.equal(value.at.href)
+  expect(at.searchParams.getAll('q')).to.deep.equal(['1', '2'])
+  expect(link).to.be.instanceOf(URL)
+  expect(link.href).to.equal('https://example.com/a')
+  expect(query).to.be.instanceOf(URLSearchParams)
+  expect([...query]).to.deep.equal([...value.query])
+  expect(await seen(value.at, value.query)).to.deep.equal([true, value.at.href, true, String(value.query)])
+}
+
 export const userArrayBufferEmpty = async (transport: Transport) => {
   const value = { ab: new ArrayBuffer(0) }
   expose(value, { transport })
@@ -1565,6 +1587,7 @@ export const base = {
   userAbortSignalErrorReason,
   userAbortSignalPassedTwice,
   userHeadersDirect,
+  userUrl,
   userArrayBufferEmpty,
   userTypedArrayEmpty,
   userReadableStreamMultiChunk,

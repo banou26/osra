@@ -147,6 +147,7 @@ Transports use **structured-clone** (with transfer lists on Worker/Window/Messag
 | `AbortSignal` | ✅ | ✅ | |
 | `File` / `FileList` / `Blob` | ✅ | ❌ | |
 | `Request` / `Response` / `Headers` | ✅ | ✅ | |
+| `URL` / `URLSearchParams` | ✅ | ✅ | from 0.6.21 on both sides |
 | `Event` / `CustomEvent` | ✅ | ✅ | Event subclass is not preserved |
 | `EventTarget` | ✅ | ✅ | revives as a listener-only façade: `add`/`removeEventListener` proxy to the source; you can't dispatch through it |
 | Structured-clonables (`ImageData`, `DOMRect`, `CryptoKey`, …) | ✅ | ❌ | |

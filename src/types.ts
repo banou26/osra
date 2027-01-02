@@ -103,7 +103,7 @@ export type Remote<T> =
       | Date | Error | RegExp
       | ArrayBuffer | ArrayBufferView | Blob | File | FileList
       | WritableStream | MessagePort | AbortSignal
-      | Request | Response | Headers
+      | Request | Response | Headers | URL | URLSearchParams
     ? T
   // every OTHER EventTarget revives as a listener-only façade: the subclass fields and methods are
   // gone, and dispatchEvent on this side reaches nothing, so claiming the subclass here would be a

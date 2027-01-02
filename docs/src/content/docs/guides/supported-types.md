@@ -23,6 +23,7 @@ If you try to use a value that your transport does not support, osra's type syst
 | `MessagePort` | ✅ | ✅ | |
 | `AbortSignal` | ✅ | ✅ | |
 | `Request`, `Response`, `Headers` | ✅ | ✅ | Bodies stream |
+| `URL`, `URLSearchParams` | ✅ | ✅ | From osra 0.6.21 on both sides, before that they arrived as `{}` |
 | `Event`, `CustomEvent` | ✅ | ✅ | The `Event` subclass is not preserved |
 | `EventTarget` | ✅ | ✅ | Arrives as a listener-only façade |
 | `Blob`, `File`, `FileList` | ✅ | ❌ | Send an `ArrayBuffer` on JSON |

@@ -9,6 +9,7 @@ import { boxMessage, currentWalk, type BoxWalk } from './walk.js'
 import * as arrayBuffer from './array-buffer.js'
 import * as date from './date.js'
 import * as headers from './headers.js'
+import { url, urlSearchParams } from './url.js'
 import * as error from './error.js'
 import * as typedArray from './typed-array.js'
 import * as promise from './promise.js'
@@ -68,6 +69,8 @@ export const defaultRevivableModules = [
   arrayBuffer,
   date,
   headers,
+  url,
+  urlSearchParams,
   error,
   typedArray,
   promise,

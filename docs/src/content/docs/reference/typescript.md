@@ -19,7 +19,7 @@ The mapping is recursive, and it mostly does one thing: it makes every function 
 | `(...args: P) => R` | `(...args: P) => Promise<Remote<Awaited<R>>>` |
 | `Promise<U>` | `Promise<Remote<U>>` |
 | `Map<K, V>`, `Set<V>`, `ReadableStream<C>` | The same container, with `Remote` applied to what it holds |
-| `Date`, `Error`, `RegExp`, `ArrayBuffer` and its views, `Blob`, `File`, `FileList`, `WritableStream`, `MessagePort`, `AbortSignal`, `Request`, `Response`, `Headers` | itself |
+| `Date`, `Error`, `RegExp`, `ArrayBuffer` and its views, `Blob`, `File`, `FileList`, `WritableStream`, `MessagePort`, `AbortSignal`, `Request`, `Response`, `Headers`, `URL`, `URLSearchParams` | itself |
 | Any other `EventTarget` | `EventTarget`, since it arrives as the [listener-only proxy](/guides/supported-types/#eventtarget) |
 | `AsyncIterable<U>` | `AsyncIterableIterator<Remote<U>>` |
 | Arrays and objects | mapped field by field |

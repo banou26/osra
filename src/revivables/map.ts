@@ -6,8 +6,9 @@ import { recursiveBox, recursiveRevive } from './index.js'
 
 export const type = 'map' as const
 
-/** Never claims a primitive, so the walker can skip this module for primitive leaves. */
+/** What the walker need not ask this module about, see `RevivableModule`. */
 export const objectsOnly = true
+export const neverPlain = true
 
 export type BoxedMap<T extends Map<Capable, Capable> = Map<Capable, Capable>> =
   & BoxBaseType<typeof type>

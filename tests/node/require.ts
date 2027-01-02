@@ -4,6 +4,8 @@ import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 import { test } from 'node:test'
 
+import { build, type Rollup } from 'vite'
+
 // A CommonJS consumer requires osra through the published exports map, resolved here by the package's
 // self-reference, so this reads package.json exactly as an installed copy would. With an `import` condition
 // alone, require() met ERR_PACKAGE_PATH_NOT_EXPORTED (osra 0.6.13; 22 of @fkn/lib's 31 require entries
@@ -27,4 +29,25 @@ test('osra loads without TextEncoder and TextDecoder', () => {
   // node loads its fetch, which needs them, at the first mention of one of its classes
   const script = `Response; WebSocket; delete globalThis.TextEncoder; delete globalThis.TextDecoder; await import(${JSON.stringify(import.meta.resolve('osra'))})`
   execFileSync(process.execPath, ['--input-type=module', '--eval', script], { stdio: 'pipe' })
+})
+
+// 0.6.18 to 0.6.20 named every kind of value where a value is boxed, so an app that boxes with its own kinds alone
+// kept 34 kB of osra in place of 3
+test('a bundle that boxes values keeps none of the kinds it does not name', async () => {
+  const sizeOf = async (name: string) => {
+    const entry = 'virtual:entry'
+    const { output } = await build({
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [{
+        name: 'entry',
+        resolveId: id => id === entry ? id : undefined,
+        load: id => id === entry ? `import { ${name} } from ${JSON.stringify(require.resolve('osra'))}; console.log(${name})` : undefined,
+      }],
+      build: { target: 'esnext', write: false, rollupOptions: { input: entry } },
+    }) as Rollup.RollupOutput
+    return output[0].code.length
+  }
+  const [boxing, everything] = [await sizeOf('recursiveBox'), await sizeOf('expose')]
+  assert.ok(boxing < everything / 4, `${boxing} of ${everything} characters`)
 })

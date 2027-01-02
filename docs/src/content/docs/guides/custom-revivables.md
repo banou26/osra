@@ -47,8 +47,12 @@ const point = {
 | `box` | Flattens the value into something sendable. Spread `BoxBase` into the result so osra recognizes it as a box, and keep the `type` field on it. |
 | `revive` | Rebuilds the value on the receiving side, from exactly the fields `box` produced. |
 | `objectsOnly` | Optional. Set it to `true` when `isType` never claims a primitive, so osra skips your module for strings, numbers and the like. Most modules qualify. |
+| `neverPlain` | Optional. Set it to `true` when `isType` never claims a plain object or an array, so osra skips your module for those. A module for a class qualifies. |
 | `init` | Optional. Runs once when a connection starts, see [live values](#live-values). |
 | `Messages` | Optional. Declares the custom message types your module sends, see [live values](#live-values). |
+
+A copy of a default module keeps its flags.\
+When the `isType` of the copy also claims primitives, set `objectsOnly` to `false`, and when it claims plain objects or arrays, set `neverPlain` to `false`.
 
 One thing to note is that both `box` and `revive` are synchronous.\
 Osra runs them inline while it serializes and deserializes messages, so they must return their result directly, never a `Promise`.\

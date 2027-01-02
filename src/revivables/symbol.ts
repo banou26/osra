@@ -5,6 +5,9 @@ import { boxByReference } from './identity.js'
 
 export const type = 'symbol' as const
 
+/** What the walker need not ask this module about, see `RevivableModule`. */
+export const neverPlain = true
+
 export const isType = (value: unknown): value is symbol =>
   typeof value === 'symbol'
 

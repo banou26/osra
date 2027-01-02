@@ -15,8 +15,9 @@ import {
 
 export const type = 'writableStream' as const
 
-/** Never claims a primitive, so the walker can skip this module for primitive leaves. */
+/** What the walker need not ask this module about, see `RevivableModule`. */
 export const objectsOnly = true
+export const neverPlain = true
 
 // outgoing wire shape revive -> box, one per call
 export type WriteContext =

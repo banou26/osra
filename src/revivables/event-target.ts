@@ -6,8 +6,9 @@ import { onTeardown } from '../utils/teardown.js'
 
 export const type = 'eventTarget' as const
 
-/** Never claims a primitive, so the walker can skip this module for primitive leaves. */
+/** What the walker need not ask this module about, see `RevivableModule`. */
 export const objectsOnly = true
+export const neverPlain = true
 
 type ListenerOpts = boolean | { capture?: boolean, once?: boolean, passive?: boolean, signal?: AbortSignal }
 

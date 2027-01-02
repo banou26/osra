@@ -229,8 +229,8 @@ export const objectsOnlyFlagsAreHonest = async () => {
   }
 }
 
-/** The walker offers a plain object or array only to the default modules on its short list, so one
- *  that claims them and is missing from it would silently stop being offered its own values. */
+/** `neverPlain` is such a promise about plain objects and arrays: a module that breaks it would silently
+ *  stop being offered its own values, and one without it is asked about every one of them for nothing. */
 export const plainContainersReachEveryModuleThatClaimsThem = async () => {
   const context = {
     transport: { emit: () => {}, receive: () => {} },
@@ -255,7 +255,9 @@ export const plainContainersReachEveryModuleThatClaimsThem = async () => {
     expect(isRevivableBox(boxed) ? boxed.type : undefined).to.equal(claimedBy)
     return claimedBy
   })
-  expect(claims, 'control: some are claimed').to.include.members(['transfer', 'identity', 'asyncIterator', undefined])
+  const asked = defaultRevivableModules.filter(module => !('neverPlain' in module)).map(module => module.type)
+  expect(asked).to.deep.equal(['transfer', 'identity', 'asyncIterator'])
+  expect(claims, 'control: each of them claims some').to.include.members([...asked, undefined])
 }
 
 /** An instance of every class this platform has, by name: `instanceof` is all the guards ask. */

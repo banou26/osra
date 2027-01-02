@@ -4,8 +4,9 @@ import { BoxBase, boxBuffer, reviveBuffer } from './utils.js'
 
 export const type = 'arrayBuffer' as const
 
-/** Never claims a primitive, so the walker can skip this module for primitive leaves. */
+/** What the walker need not ask this module about, see `RevivableModule`. */
 export const objectsOnly = true
+export const neverPlain = true
 
 export const isType = (value: unknown): value is ArrayBuffer =>
   value instanceof ArrayBuffer

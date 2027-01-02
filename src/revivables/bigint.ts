@@ -4,6 +4,9 @@ import { BoxBase } from './utils.js'
 
 export const type = 'bigint' as const
 
+/** What the walker need not ask this module about, see `RevivableModule`. */
+export const neverPlain = true
+
 export const isType = (value: unknown): value is bigint =>
   typeof value === 'bigint'
 

@@ -88,7 +88,7 @@ export const mergeRevivableModules = <
   configure: ((defaults: DefaultRevivableModules) => TModules) | undefined,
 ): TModules =>
   configure
-    // a copy, so that a module added to it in place counts as the app's own
+    // a copy, so that a module added to it in place is added for this connection alone
     ? configure([...defaultRevivableModules] as unknown as DefaultRevivableModules)
     : defaultRevivableModules as unknown as TModules
 

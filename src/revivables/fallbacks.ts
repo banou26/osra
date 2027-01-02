@@ -53,6 +53,7 @@ export const clonable = {
   type: 'clonable',
   capableOnly: true,
   objectsOnly: true,
+  neverPlain: true,
   isType: isClonable,
   // `revive` is never reached - `box` returns the raw value so isRevivableBox is false
   box: (value: Clonable, context: RevivableContext<any>): Clonable => {
@@ -96,6 +97,7 @@ export const transferable = {
   // ExtractType elides this module on a transport with no transfer list; ImageBitmap stays Capable there through `Structurable`, as it does at runtime
   needsTransfer: true,
   objectsOnly: true,
+  neverPlain: true,
   isType: isTransferable,
   box: (value: Transferable, context: RevivableContext<any>): Transferable => {
     const name = value.constructor?.name || 'Transferable'
@@ -121,6 +123,7 @@ export const blob = {
   type: 'blob',
   capableOnly: true,
   objectsOnly: true,
+  neverPlain: true,
   isType: isBlob,
   box: (value: Blob, context: RevivableContext<any>): Blob => {
     if (isJsonOnlyTransport(context.transport)) {
@@ -159,6 +162,7 @@ const isUnclonableTyped = isUnclonable as (value: unknown) => value is never
 export const unclonable = {
   type: 'unclonable',
   objectsOnly: true,
+  neverPlain: true,
   isType: isUnclonableTyped,
   box: (_value: never, _context: RevivableContext<any>): BoxedUnclonable => ({ ...BoxBase, type: 'unclonable' }),
   revive: (_value: BoxedUnclonable, _context: RevivableContext<any>): Record<string, never> => ({}),

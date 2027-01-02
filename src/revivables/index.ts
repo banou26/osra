@@ -52,6 +52,10 @@ export type RevivableModule<
    *  every value, exactly as before. `objectsOnlyFlagsAreHonest` in the suite calls every flagged
    *  module with a set of primitives and fails if one of them says yes. */
   readonly objectsOnly?: boolean
+  /** Declare `true` when `isType` never claims a plain object or an array, as when it asks for a class
+   *  or a primitive. The walker then skips the module for those, as safe to leave off as `objectsOnly`.
+   *  `plainContainersReachEveryModuleThatClaimsThem` in the suite checks both ways. */
+  readonly neverPlain?: boolean
   readonly box: ((value: T2, context: RevivableContext<any>) => T3) | ((...args: any[]) => any)
   readonly revive: (value: T3, context: RevivableContext<any>) => T2
   readonly init?: (context: RevivableContext<any>) => void
@@ -137,14 +141,9 @@ const isProduced = (box: object, walk: BoxWalk): boolean =>
 const isTrackable = (value: unknown): value is object =>
   value !== null && (typeof value === 'object' || typeof value === 'function')
 
-/** The default modules that can claim a plain object or array. The others test for a class or a
- *  primitive. `plainContainersReachEveryModuleThatClaimsThem` fails when this list misses one. */
-const PLAIN_CLAIMERS: readonly RevivableModule[] = [transfer, identity, asyncIterator]
-const DEFAULTS: readonly RevivableModule[] = defaultRevivableModules
-
 /** The modules worth asking about a primitive, and about a plain object or array, which together are
- *  most of a message. Filtered once per module list, so once per connection. A module that is not one
- *  of osra's own is always asked about plain objects and arrays. */
+ *  most of a message. Filtered once per module list, so once per connection, and by what each module
+ *  says of itself: naming modules here would keep them in every bundle that boxes a value. */
 const shortLists = new WeakMap<readonly RevivableModule[], Record<'primitive' | 'plain', readonly RevivableModule[]>>()
 
 const candidatesFor = (value: unknown, modules: readonly RevivableModule[]): readonly RevivableModule[] => {
@@ -152,7 +151,7 @@ const candidatesFor = (value: unknown, modules: readonly RevivableModule[]): rea
   if (!lists) {
     lists = {
       primitive: modules.filter(module => !module.objectsOnly),
-      plain: modules.filter(module => PLAIN_CLAIMERS.includes(module) || !DEFAULTS.includes(module)),
+      plain: modules.filter(module => !module.neverPlain),
     }
     shortLists.set(modules, lists)
   }

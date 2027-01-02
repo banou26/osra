@@ -9,6 +9,7 @@ export type BoxedNonFiniteNumber = BoxBaseType<'nonFiniteNumber'> & { value: 'Na
 
 export const nonFiniteNumber = {
   type: 'nonFiniteNumber',
+  neverPlain: true,
   isType: (value: unknown): value is number =>
     typeof value === 'number' && !Number.isFinite(value),
   box: (value: number, context: RevivableContext<any>): BoxedNonFiniteNumber | number =>
@@ -23,6 +24,7 @@ export type BoxedUndefined = BoxBaseType<'undefined'>
 
 export const undefinedValue = {
   type: 'undefined',
+  neverPlain: true,
   isType: (value: unknown): value is undefined =>
     value === undefined,
   box: (value: undefined, context: RevivableContext<any>): BoxedUndefined | undefined =>
